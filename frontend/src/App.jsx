@@ -12,7 +12,6 @@ function App() {
     patient: "",
     hospital: "",
     bloodGroup: "A+",
-    component: "Whole Blood",
     units: 1,
     urgency: "Normal",
     requiredDate: "",
@@ -119,8 +118,7 @@ function App() {
         patient: "",
         hospital: "",
         bloodGroup: "A+",
-        component: "Whole Blood",
-        units: 1,
+            units: 1,
         urgency: "Normal",
         requiredDate: "",
       });
@@ -156,23 +154,6 @@ function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
-      {/* Header */}
-      
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-          <div>
-            <h1 className="text-2xl font-bold text-red-700">BloodLink</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Blood Donation Management System
-            </p>
-          </div>
-
-          <div className="hidden text-right sm:block">
-            <p className="font-semibold">Blood Bank Staff</p>
-            <p className="text-sm text-slate-500">Requests & Issuing</p>
-          </div>
-        </div>
-    
-
       <main className="mx-auto max-w-7xl px-6 py-8">
         {/* Page heading */}
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -273,28 +254,6 @@ function App() {
                         </option>
                       ),
                     )}
-                  </select>
-                </div>
-
-                {/* Component */}
-                <div>
-                  <label
-                    htmlFor="component"
-                    className="mb-2 block text-sm font-medium"
-                  >
-                    Blood Component
-                  </label>
-                  <select
-                    id="component"
-                    name="component"
-                    value={formData.component}
-                    onChange={handleInputChange}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
-                  >
-                    <option>Whole Blood</option>
-                    <option>Red Blood Cells</option>
-                    <option>Plasma</option>
-                    <option>Platelets</option>
                   </select>
                 </div>
 
@@ -446,7 +405,6 @@ function App() {
                   <th className="px-5 py-4 font-semibold">Patient</th>
                   <th className="px-5 py-4 font-semibold">Hospital</th>
                   <th className="px-5 py-4 font-semibold">Blood Group</th>
-                  <th className="px-5 py-4 font-semibold">Component</th>
                   <th className="px-5 py-4 font-semibold">Units</th>
                   <th className="px-5 py-4 font-semibold">Urgency</th>
                   <th className="px-5 py-4 font-semibold">Required Date</th>
@@ -469,7 +427,6 @@ function App() {
                         {request.bloodGroup}
                       </span>
                     </td>
-                    <td className="px-5 py-4">{request.component}</td>
                     <td className="px-5 py-4">{request.units}</td>
                     <td className="px-5 py-4">
                       <UrgencyBadge urgency={request.urgency} />
@@ -511,7 +468,7 @@ function App() {
                 {filteredRequests.length === 0 && (
                   <tr>
                     <td
-                      colSpan="9"
+                      colSpan="8"
                       className="px-5 py-12 text-center text-slate-500"
                     >
                       No requests found. Try changing your search or filter.
@@ -527,10 +484,6 @@ function App() {
           </div>
         </section>
 
-        <p className="mt-5 text-xs text-slate-400">
-          Demo version: request records are currently stored in React state and
-          will reset when the page is refreshed.
-        </p>
       </main>
     </div>
   );
