@@ -5,9 +5,11 @@ export default function Layout() {
   const { profile, role, signOut } = useAuth();
 
   const links = [
-    { to: "/requests", label: "Requests" },
-    // add Dashboard "/" and Reports "/reports" here later
-    ...(role === "admin" ? [{ to: "/admin/users", label: "Users" }] : []),
+  { to: "/dashboard", label: "Dashboard" },
+  { to: "/requests", label: "Requests" },
+  { to: "/inventory", label: "Inventory" },
+  { to: "/reports", label: "Reports" },
+  ...(role === "admin" ? [{ to: "/admin/users", label: "Users" }] : []),
   ];
 
   const linkClass = ({ isActive }) =>
