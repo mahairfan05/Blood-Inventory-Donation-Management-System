@@ -690,6 +690,7 @@ import {
   YAxis,
 } from "recharts";
 import { apiFetch } from "../lib/api";
+import DonorApplications from "../components/DonorApplications";
 
 const LOW_LIMIT = 3;
 
@@ -971,6 +972,8 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+
+      <DonorApplications />
 
       {error && (
         <p className="mb-6 rounded-xl bg-red-50 p-4 text-red-700">

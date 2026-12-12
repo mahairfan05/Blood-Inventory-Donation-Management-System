@@ -16,11 +16,13 @@ import Layout from "./components/Layout.jsx";
 
 import Transportation from "./pages/Transportation.jsx";
 
-import Login from "./pages/Login.jsx";
+import Login, { LoginChooser } from "./pages/Login.jsx";
 import RegisterDonor from "./pages/RegisterDonor.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Inventory from "./pages/Inventory.jsx";
 import Reports from "./pages/Reports.jsx";
+import Homepage from "./pages/Homepage.jsx";
+import DonorRequest from "./pages/DonorRequest.jsx";
 
 import { apiFetch } from "./lib/api";
 
@@ -264,7 +266,7 @@ function DonorDashboard() {
 
   async function handleLogout() {
     await signOut();
-    window.location.href = "/login";
+    window.location.href = "/login/donor";
   }
 
   const donations = donor?.donations || [];
@@ -1370,11 +1372,14 @@ createRoot(document.getElementById("root")).render(
         <Routes>
           <Route
             path="/"
-            element={<Navigate to="/dashboard" replace />}
+            element={<Homepage />}
           />
 
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={<LoginChooser />} />
+          <Route path="/login/donor" element={<Login audience="donor" />} />
+          <Route path="/login/staff" element={<Login audience="staff" />} />
           <Route path="/register" element={<RegisterDonor />} />
+          <Route path="/donor-request" element={<DonorRequest />} />
 
           {/* Admin and Staff Routes */}
           <Route element={<ProtectedRoute roles={["admin", "staff"]} />}>

@@ -6,7 +6,12 @@ export default function ProtectedRoute({ roles }) {
   const location = useLocation();
 
   if (loading) return <div className="p-8 text-slate-500">Loading...</div>;
-  if (!session) return <Navigate to="/login" replace state={{ from: location }} />;
+  if (!session) {
+    const loginPath = roles?.length === 1 && roles[0] === "donor"
+      ? "/login/donor"
+      : "/login/staff";
+    return <Navigate to={loginPath} replace state={{ from: location }} />;
+  }
 
   if (!profile)
     return (

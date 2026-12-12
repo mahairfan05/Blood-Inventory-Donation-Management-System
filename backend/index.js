@@ -1,10 +1,12 @@
 
 const express = require("express");
 const cors = require("cors");
+const { randomUUID } = require("crypto");
 require("dotenv").config();
 
-const { supabase } = require("./supabase");
+const { supabase, createPublicSupabase, createUserSupabase } = require("./supabase");
 const { requireAuth, requireRole } = require("./middleware/auth");
+const { validateDonorRequest } = require("./donorRequestValidation");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -17,44 +19,206 @@ function isValidUUID(id) {
 app.use(cors());
 app.use(express.json());
 
-app.use("/api/blood-requests", requireAuth);
-app.use("/api/inventory", requireAuth);
+app.use("/api/blood-requests", requireAuth, requireRole("admin", "staff"));
+app.use("/api/inventory", requireAuth, requireRole("admin", "staff"));
 app.use("/api/donors", requireAuth);
-app.use("/api/transportation", requireAuth);
+app.use("/api/transportation", requireAuth, requireRole("admin", "staff"));
+
+// Login role verification uses the role stored in profiles, never user metadata.
+app.post("/api/auth/verify-role", requireAuth, (req, res) => {
+  const { audience } = req.body || {};
+  const allowed = audience === "donor"
+    ? req.user.role === "donor"
+    : audience === "staff" && ["staff", "admin"].includes(req.user.role);
+
+  if (!allowed) {
+    return res.status(403).json({
+      error: audience === "donor"
+        ? "This account is not registered as a donor. Use Staff / Admin Login if appropriate."
+        : "This account is not registered as staff or admin. Use Donor Login if appropriate.",
+    });
+  }
+  return res.json({ role: req.user.role });
+});
+
+// PUBLIC DONOR APPLICATION (does not create an Auth user or donor profile)
+app.post("/api/donor-requests", async (req, res) => {
+  const { errors, data: application } = validateDonorRequest(req.body);
+  if (errors.length) {
+    return res.status(400).json({ error: errors[0], details: errors });
+  }
+
+  try {
+    const id = randomUUID();
+    const status = "Pending Staff Screening";
+    const { error } = await createPublicSupabase()
+      .from("donor_requests")
+      .insert({ id, ...application });
+
+    if (error) throw error;
+    return res.status(201).json({
+      message: "Donor request submitted for staff screening.",
+      id,
+      status,
+    });
+  } catch (error) {
+    console.error("Donor request submission failed:", error.message);
+    return res.status(500).json({ error: "Unable to submit your request right now. Please try again later." });
+  }
+});
+
+// Staff and administrators can review applications; applicants and donors cannot.
+app.get("/api/donor-requests", requireAuth, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    const { data, error } = await createUserSupabase(req.accessToken)
+      .from("donor_requests")
+      .select("id, full_name, email, phone, blood_group, created_at, status, screening_status, screening_comments, forwarded_to_admin_at, admin_decision")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return res.json(data || []);
+  } catch (error) {
+    console.error("Donor application list error:", error.message);
+    return res.status(500).json({ error: "Unable to load donor applications." });
+  }
+});
+
+app.get("/api/donor-requests/:id", requireAuth, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    if (!isValidUUID(req.params.id)) return res.status(400).json({ error: "Invalid application ID." });
+    const { data, error } = await createUserSupabase(req.accessToken)
+      .from("donor_requests")
+      .select("*")
+      .eq("id", req.params.id)
+      .single();
+    if (error?.code === "PGRST116") return res.status(404).json({ error: "Donor application not found." });
+    if (error) throw error;
+    return res.json(data);
+  } catch (error) {
+    console.error("Donor application detail error:", error.message);
+    return res.status(500).json({ error: "Unable to load this application." });
+  }
+});
+
+// Only staff can record screening. This is not an approval or rejection action.
+app.patch("/api/donor-requests/:id/screening", requireAuth, requireRole("staff"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const screening_status = req.body?.screening_status;
+    const screening_comments = typeof req.body?.screening_comments === "string"
+      ? req.body.screening_comments.trim()
+      : "";
+    if (!isValidUUID(id)) return res.status(400).json({ error: "Invalid application ID." });
+    if (!["passed", "failed"].includes(screening_status)) {
+      return res.status(400).json({ error: "Screening must be marked passed or failed." });
+    }
+    if (!screening_comments || screening_comments.length > 5000) {
+      return res.status(400).json({ error: "Enter screening comments (up to 5000 characters)." });
+    }
+
+    const { data: current, error: currentError } = await createUserSupabase(req.accessToken)
+      .from("donor_requests")
+      .select("id, forwarded_to_admin_at, admin_decision")
+      .eq("id", id)
+      .maybeSingle();
+    if (currentError) throw currentError;
+    if (!current) return res.status(404).json({ error: "Donor application not found." });
+    if (current.forwarded_to_admin_at || current.admin_decision !== "pending") {
+      return res.status(409).json({ error: "Screening cannot be changed after forwarding to Admin." });
+    }
+
+    const { data, error } = await createUserSupabase(req.accessToken)
+      .from("donor_requests")
+      .update({
+        screening_status,
+        screening_comments,
+        screened_by: req.user.id,
+        screened_at: new Date().toISOString(),
+        status: screening_status === "passed" ? "Staff Screening Passed" : "Staff Screening Failed",
+      })
+      .eq("id", id)
+      .is("forwarded_to_admin_at", null)
+      .select("id, status, screening_status, screening_comments, screened_by, screened_at")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(409).json({ error: "This application has already been forwarded." });
+    return res.json(data);
+  } catch (error) {
+    console.error("Donor screening update error:", error.message);
+    return res.status(500).json({ error: "Unable to save screening results." });
+  }
+});
+
+// Forwarding is a distinct step and is allowed only after a passed screening.
+app.post("/api/donor-requests/:id/forward", requireAuth, requireRole("staff"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) return res.status(400).json({ error: "Invalid application ID." });
+    const forwarded_at = new Date().toISOString();
+    const { data, error } = await createUserSupabase(req.accessToken)
+      .from("donor_requests")
+      .update({ forwarded_to_admin_at: forwarded_at, forwarded_by: req.user.id, status: "Pending Admin Decision" })
+      .eq("id", id)
+      .eq("screening_status", "passed")
+      .eq("admin_decision", "pending")
+      .is("forwarded_to_admin_at", null)
+      .select("id, status, screening_status, forwarded_to_admin_at, admin_decision")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(409).json({ error: "Only a passed, unforwarded application can be forwarded to Admin." });
+    return res.json(data);
+  } catch (error) {
+    console.error("Donor application forwarding error:", error.message);
+    return res.status(500).json({ error: "Unable to forward this application." });
+  }
+});
+
+// Only Admin can make the final approve/reject decision.
+app.patch("/api/donor-requests/:id/decision", requireAuth, requireRole("admin"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const decision = req.body?.decision;
+    const decision_comments = typeof req.body?.decision_comments === "string"
+      ? req.body.decision_comments.trim()
+      : "";
+    if (!isValidUUID(id)) return res.status(400).json({ error: "Invalid application ID." });
+    if (!["approved", "rejected"].includes(decision)) {
+      return res.status(400).json({ error: "Final decision must be approved or rejected." });
+    }
+    if (decision_comments.length > 5000) return res.status(400).json({ error: "Decision comments must be 5000 characters or fewer." });
+
+    const { data, error } = await createUserSupabase(req.accessToken)
+      .from("donor_requests")
+      .update({
+        admin_decision: decision,
+        decision_comments: decision_comments || null,
+        decided_by: req.user.id,
+        decided_at: new Date().toISOString(),
+        status: decision === "approved" ? "Approved" : "Rejected",
+      })
+      .eq("id", id)
+      .eq("screening_status", "passed")
+      .eq("admin_decision", "pending")
+      .not("forwarded_to_admin_at", "is", null)
+      .select("id, status, admin_decision, decision_comments, decided_by, decided_at")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(409).json({ error: "Only an application forwarded after passing staff screening can receive a final decision." });
+    return res.json(data);
+  } catch (error) {
+    console.error("Donor application decision error:", error.message);
+    return res.status(500).json({ error: "Unable to save the final decision." });
+  }
+});
 
 // ===============================
 // PUBLIC DONOR REGISTRATION
 // ===============================
 
-app.post("/api/donors/register", async (req, res) => {
+app.post("/api/donors/register", requireRole("donor"), async (req, res) => {
   try {
-    const header = req.headers.authorization || "";
-    const token = header.startsWith("Bearer ")
-      ? header.slice(7)
-      : null;
-
-    if (!token) {
-      return res.status(401).json({
-        error: "Authentication token required."
-      });
-    }
-
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser(token);
-
-    if (authError || !authData?.user) {
-      return res.status(401).json({
-        error: "Invalid or expired authentication token."
-      });
-    }
-
-    const user = authData.user;
-
-    if (user.user_metadata?.account_type !== "donor") {
-      return res.status(403).json({
-        error: "This endpoint is only for donor registration."
-      });
-    }
+    // requireAuth verified the JWT and loaded role from profiles; requireRole
+    // above ensures privileged donor writes happen only for a donor account.
+    const userId = req.user.id;
 
     const {
       full_name,
@@ -74,23 +238,11 @@ app.post("/api/donors/register", async (req, res) => {
       });
     }
 
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("id, full_name, role")
-      .eq("id", user.id)
-      .single();
-
-    if (profileError || !profile || profile.role !== "donor") {
-      return res.status(403).json({
-        error: "Donor profile was not created correctly. Please register as a donor."
-      });
-    }
-
     const { data: existingDonor, error: existingError } =
       await supabase
         .from("donors")
         .select("id")
-        .eq("profile_id", user.id)
+        .eq("profile_id", userId)
         .maybeSingle();
 
     if (existingError) throw existingError;
@@ -104,7 +256,7 @@ app.post("/api/donors/register", async (req, res) => {
     const { data: donor, error: donorError } = await supabase
       .from("donors")
       .insert({
-        profile_id: user.id,
+        profile_id: userId,
         full_name: full_name.trim(),
         phone: phone || null,
         city: city || null,
@@ -156,7 +308,7 @@ app.get("/", (req, res) => {
 // TEST DATABASE
 // ===============================
 
-app.get("/api/test-db", async (req, res) => {
+app.get("/api/test-db", requireAuth, requireRole("admin", "staff"), async (req, res) => {
   const { data, error } = await supabase
     .from("blood_groups")
     .select("*")
@@ -291,7 +443,7 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
 // ===============================
 
 // GET: Fetch all donors
-app.get("/api/donors", async (req, res) => {
+app.get("/api/donors", requireRole("admin", "staff"), async (req, res) => {
   try {
     const { data, error } = await supabase
       .from("donors")
@@ -324,7 +476,7 @@ app.get("/api/donors", async (req, res) => {
 });
 
 // POST: Register a new donor (staff/admin registration)
-app.post("/api/donors", async (req, res) => {
+app.post("/api/donors", requireRole("admin", "staff"), async (req, res) => {
   try {
     const {
       full_name,
@@ -380,7 +532,7 @@ app.post("/api/donors", async (req, res) => {
 });
 
 // GET: Fetch a single donor by ID
-app.get("/api/donors/:id", async (req, res) => {
+app.get("/api/donors/:id", requireRole("admin", "staff"), async (req, res) => {
   try {
     if (!isValidUUID(req.params.id)) {
       return res.status(400).json({
@@ -427,7 +579,7 @@ app.get("/api/donors/:id", async (req, res) => {
 });
 
 // PUT: Update donor details
-app.put("/api/donors/:id", async (req, res) => {
+app.put("/api/donors/:id", requireRole("admin", "staff"), async (req, res) => {
   try {
     if (!isValidUUID(req.params.id)) {
       return res.status(400).json({
@@ -1072,7 +1224,7 @@ app.patch(
 );
 
 // DELETE: Remove a donor
-app.delete("/api/donors/:id", async (req, res) => {
+app.delete("/api/donors/:id", requireRole("admin", "staff"), async (req, res) => {
   try {
     if (!isValidUUID(req.params.id)) {
       return res.status(400).json({

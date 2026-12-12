@@ -331,7 +331,7 @@ export default function RegisterDonor() {
                 <p className="mt-4 text-center text-sm text-slate-500">
                     Already registered?{" "}
                     <Link
-                        to="/login"
+                        to="/login/donor"
                         className="font-medium text-red-600 hover:underline"
                     >
                         Sign in
