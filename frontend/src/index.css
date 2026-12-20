@@ -1,2 +1,21 @@
 
 @import "tailwindcss";
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  .donor-appreciation-certificate,
+  .donor-appreciation-certificate * {
+    visibility: visible !important;
+  }
+
+  .donor-appreciation-certificate {
+    position: fixed !important;
+    inset: 10mm !important;
+    display: block !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+}

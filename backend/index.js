@@ -42,30 +42,70 @@ app.post("/api/auth/verify-role", requireAuth, (req, res) => {
 });
 
 // PUBLIC DONOR APPLICATION (does not create an Auth user or donor profile)
-app.post("/api/donor-requests", async (req, res) => {
-  const { errors, data: application } = validateDonorRequest(req.body);
-  if (errors.length) {
-    return res.status(400).json({ error: errors[0], details: errors });
-  }
+// DONOR APPLICATION - VERIFIED DONOR ACCOUNT REQUIRED
+app.post(
+  "/api/donor-requests",
+  requireAuth,
+  requireRole("donor"),
+  async (req, res) => {
+    try {
+      // Verify that the user's email is confirmed
+      const { data: authData, error: authError } =
+        await supabase.auth.admin.getUserById(req.user.id);
 
-  try {
-    const id = randomUUID();
-    const status = "Pending Staff Screening";
-    const { error } = await createPublicSupabase()
-      .from("donor_requests")
-      .insert({ id, ...application });
+      if (authError || !authData?.user) {
+        return res.status(401).json({
+          error: "Unable to verify your account."
+        });
+      }
 
-    if (error) throw error;
-    return res.status(201).json({
-      message: "Donor request submitted for staff screening.",
-      id,
-      status,
-    });
-  } catch (error) {
-    console.error("Donor request submission failed:", error.message);
-    return res.status(500).json({ error: "Unable to submit your request right now. Please try again later." });
+      if (!authData.user.email_confirmed_at) {
+        return res.status(403).json({
+          error: "Please verify your email before submitting your application."
+        });
+      }
+
+            // The form has no email field: validate using the verified account email.
+      const { errors, data: application } =
+        validateDonorRequest({ ...req.body, email: authData.user.email });
+
+      if (errors.length) {
+        return res.status(400).json({
+          error: errors[0],
+          details: errors
+        });
+      }
+
+      // Use the verified account email, not a client-supplied email
+      application.email = authData.user.email;
+
+      const { data, error } = await supabase
+        .from("donor_requests")
+        .insert({
+          ...application,
+          auth_user_id: req.user.id,
+          status: "Pending Staff Screening"
+        })
+        .select("id, status")
+        .single();
+
+      if (error) throw error;
+
+      return res.status(201).json({
+        message: "Application submitted successfully.",
+        id: data.id,
+        status: data.status
+      });
+
+    } catch (error) {
+      console.error("Donor application error:", error.message);
+
+      return res.status(500).json({
+        error: "Unable to submit your application."
+      });
+    }
   }
-});
+);
 
 // Staff and administrators can review applications; applicants and donors cannot.
 app.get("/api/donor-requests", requireAuth, requireRole("staff", "admin"), async (req, res) => {
@@ -172,6 +212,50 @@ app.post("/api/donor-requests/:id/forward", requireAuth, requireRole("staff"), a
   }
 });
 
+// Creates the donors row (linked by profile_id) for a donor whose application was approved.
+// Safe to call many times: it does nothing if the donor record already exists.
+async function ensureDonorRecord(authUserId) {
+  const { data: existing, error: existingError } = await supabase
+    .from("donors")
+    .select("id")
+    .eq("profile_id", authUserId)
+    .maybeSingle();
+  if (existingError) throw existingError;
+  if (existing) return { created: false };
+
+  const { data: request, error: requestError } = await supabase
+    .from("donor_requests")
+    .select("full_name, phone, city, date_of_birth, blood_group")
+    .eq("auth_user_id", authUserId)
+    .eq("admin_decision", "approved")
+    .order("decided_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (requestError) throw requestError;
+  if (!request) return { created: false, reason: "no_approved_application" };
+  if (!request.blood_group) return { created: false, reason: "application_has_no_blood_group" };
+
+  const { data: group, error: groupError } = await supabase
+    .from("blood_groups")
+    .select("id")
+    .eq("name", request.blood_group)
+    .maybeSingle();
+  if (groupError) throw groupError;
+  if (!group) return { created: false, reason: "blood_group_not_found" };
+
+  const { error: insertError } = await supabase.from("donors").insert({
+    profile_id: authUserId,
+    full_name: request.full_name,
+    phone: request.phone,
+    city: request.city,
+    date_of_birth: request.date_of_birth,
+    blood_group_id: group.id,
+    is_eligible: true,
+  });
+  if (insertError) throw insertError;
+  return { created: true };
+}
+
 // Only Admin can make the final approve/reject decision.
 app.patch("/api/donor-requests/:id/decision", requireAuth, requireRole("admin"), async (req, res) => {
   try {
@@ -203,7 +287,25 @@ app.patch("/api/donor-requests/:id/decision", requireAuth, requireRole("admin"),
       .maybeSingle();
     if (error) throw error;
     if (!data) return res.status(409).json({ error: "Only an application forwarded after passing staff screening can receive a final decision." });
-    return res.json(data);
+
+    // On approval, give the applicant a donor record so the Donor Portal works for them.
+    let donorSetup = { created: false };
+    if (decision === "approved") {
+      try {
+        const { data: requestRow } = await supabase
+          .from("donor_requests")
+          .select("auth_user_id")
+          .eq("id", id)
+          .maybeSingle();
+        if (requestRow?.auth_user_id) {
+          donorSetup = await ensureDonorRecord(requestRow.auth_user_id);
+        }
+      } catch (setupError) {
+        console.error("Donor record creation error:", setupError.message);
+        donorSetup = { created: false, reason: "error" };
+      }
+    }
+    return res.json({ ...data, donor_record_created: donorSetup.created, donor_record_note: donorSetup.reason || null });
   } catch (error) {
     console.error("Donor application decision error:", error.message);
     return res.status(500).json({ error: "Unable to save the final decision." });
@@ -214,85 +316,7 @@ app.patch("/api/donor-requests/:id/decision", requireAuth, requireRole("admin"),
 // PUBLIC DONOR REGISTRATION
 // ===============================
 
-app.post("/api/donors/register", requireRole("donor"), async (req, res) => {
-  try {
-    // requireAuth verified the JWT and loaded role from profiles; requireRole
-    // above ensures privileged donor writes happen only for a donor account.
-    const userId = req.user.id;
 
-    const {
-      full_name,
-      phone,
-      city,
-      date_of_birth,
-      blood_group_id
-    } = req.body;
-
-    if (
-      !full_name?.trim() ||
-      !Number.isInteger(Number(blood_group_id)) ||
-      Number(blood_group_id) < 1
-    ) {
-      return res.status(400).json({
-        error: "Please provide a valid name and blood group."
-      });
-    }
-
-    const { data: existingDonor, error: existingError } =
-      await supabase
-        .from("donors")
-        .select("id")
-        .eq("profile_id", userId)
-        .maybeSingle();
-
-    if (existingError) throw existingError;
-
-    if (existingDonor) {
-      return res.status(409).json({
-        error: "A donor record already exists for this account."
-      });
-    }
-
-    const { data: donor, error: donorError } = await supabase
-      .from("donors")
-      .insert({
-        profile_id: userId,
-        full_name: full_name.trim(),
-        phone: phone || null,
-        city: city || null,
-        date_of_birth: date_of_birth || null,
-        blood_group_id: Number(blood_group_id)
-      })
-      .select(`
-        id,
-        full_name,
-        phone,
-        city,
-        date_of_birth,
-        blood_group_id,
-        is_eligible,
-        last_donation_date,
-        profile_id,
-        blood_groups ( name )
-      `)
-      .single();
-
-    if (donorError) throw donorError;
-
-    return res.status(201).json({
-      message: "Donor account and profile created successfully.",
-      profile,
-      donor
-    });
-
-  } catch (error) {
-    console.error("Donor account registration error:", error.message);
-
-    return res.status(500).json({
-      error: error.message || "Donor registration failed."
-    });
-  }
-});
 
 // ===============================
 // HOME
@@ -332,6 +356,13 @@ app.get("/api/test-db", requireAuth, requireRole("admin", "staff"), async (req, 
 // GET: Fetch logged-in donor's own profile and donation history
 app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
   try {
+    // Covers donors approved before this fix, or if record creation failed earlier.
+    try {
+      await ensureDonorRecord(req.user.id);
+    } catch (setupError) {
+      console.error("Donor record setup error:", setupError.message);
+    }
+
     const { data, error } = await supabase
       .from("donors")
       .select(`
@@ -531,6 +562,52 @@ app.post("/api/donors", requireRole("admin", "staff"), async (req, res) => {
   }
 });
 
+// Record a donation confirmed by blood-bank staff for an existing donor.
+app.post("/api/donors/:id/donations", requireRole("admin", "staff"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { donation_date, quantity_units } = req.body || {};
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const parsedDate = typeof donation_date === "string" && datePattern.test(donation_date)
+      ? new Date(`${donation_date}T00:00:00.000Z`)
+      : null;
+    const validDate = parsedDate && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === donation_date;
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (!isValidUUID(id)) return res.status(400).json({ error: "Invalid donor ID." });
+    if (!validDate || donation_date > today) return res.status(400).json({ error: "Enter a valid donation date that is not in the future." });
+    if (!Number.isInteger(Number(quantity_units)) || Number(quantity_units) < 1) {
+      return res.status(400).json({ error: "Enter a valid donation quantity." });
+    }
+
+    const { data: donor, error: donorError } = await supabase
+      .from("donors")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+    if (donorError) throw donorError;
+    if (!donor) return res.status(404).json({ error: "Donor not found." });
+
+    const { data, error } = await supabase
+      .from("donations")
+      .insert({ donor_id: id, donation_date, quantity_units: Number(quantity_units) })
+      .select("id, donor_id, donation_date, quantity_units")
+      .single();
+    if (error) throw error;
+
+    const { error: donorUpdateError } = await supabase
+      .from("donors")
+      .update({ last_donation_date: donation_date })
+      .eq("id", id);
+    if (donorUpdateError) console.error("Could not update donor last donation date:", donorUpdateError.message);
+
+    return res.status(201).json({ message: "Donation recorded successfully.", donation: data });
+  } catch (error) {
+    console.error("Donation record error:", error.message);
+    return res.status(500).json({ error: "Unable to record this donation." });
+  }
+});
+
 // GET: Fetch a single donor by ID
 app.get("/api/donors/:id", requireRole("admin", "staff"), async (req, res) => {
   try {
@@ -701,6 +778,7 @@ app.get(
           request_id,
           response_status,
           created_at,
+          selected_time_slot,
           blood_requests!inner (
             id,
             patient_name,
@@ -740,6 +818,7 @@ app.get(
           response_id: item.id,
           request_id: request.id,
           response_status: item.response_status,
+          selected_time_slot: item.selected_time_slot || null,
           created_at: item.created_at,
 
           patient_name: request.patient_name,
@@ -773,7 +852,7 @@ app.post(
   async (req, res) => {
     try {
       const { responseId } = req.params;
-      const { current_location } = req.body;
+      const { current_location, selected_time_slot } = req.body;
 
       if (!isValidUUID(responseId)) {
         return res.status(400).json({
@@ -815,6 +894,7 @@ app.post(
           response_status,
           blood_requests (
             status,
+            blood_request_details ( time_slots ),
             hospitals (
               name,
               city
@@ -843,11 +923,22 @@ app.post(
         });
       }
 
+      const requestDetails = Array.isArray(response.blood_requests?.blood_request_details)
+        ? response.blood_requests.blood_request_details[0]
+        : response.blood_requests?.blood_request_details;
+      const requestedSlots = requestDetails?.time_slots || [];
+      if (requestedSlots.length && (typeof selected_time_slot !== "string" || !requestedSlots.includes(selected_time_slot.trim()))) {
+        return res.status(400).json({ error: "That time is not available for this request. Refresh and choose a listed time." });
+      }
+
       const { data: updated, error: updateError } = await supabase
         .from("donor_request_responses")
         .update({
           response_status: "accepted",
           current_location: current_location.trim(),
+          selected_time_slot: typeof selected_time_slot === "string" && selected_time_slot.trim()
+            ? selected_time_slot.trim()
+            : null,
           responded_at: new Date().toISOString()
         })
         .eq("id", responseId)
@@ -1417,12 +1508,12 @@ app.post("/api/blood-requests", async (req, res) => {
 
     if (error) throw error;
 
-    if (diagnosis?.trim()) {
+    if (diagnosis?.trim() || case_description?.trim() || (time_slots || []).length > 0) {
       const { error: detailsError } = await supabase
         .from("blood_request_details")
         .insert({
           request_id: data.id,
-          diagnosis: diagnosis.trim(),
+          diagnosis: diagnosis?.trim() || "Not provided",
           case_description: case_description?.trim() || null,
           time_slots: time_slots || []
         });
@@ -1676,6 +1767,65 @@ app.patch(
 );
 
 // GET: Admin/staff view donor responses for a blood request
+app.patch("/api/donor-responses/:id/crossmatch", requireAuth, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body || {};
+    if (!isValidUUID(id)) return res.status(400).json({ error: "Invalid donor response ID." });
+    if (!["pending", "compatible", "incompatible"].includes(status)) {
+      return res.status(400).json({ error: "Cross-match result must be pending, compatible, or incompatible." });
+    }
+
+    const { data, error } = await supabase
+      .from("donor_request_responses")
+      .update({
+        crossmatch_status: status,
+        crossmatch_tested_by: status === "pending" ? null : req.user.id,
+        crossmatch_tested_at: status === "pending" ? null : new Date().toISOString(),
+      })
+      .eq("id", id)
+      .select("id, crossmatch_status, crossmatch_tested_by, crossmatch_tested_at")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: "Donor response not found." });
+    return res.json(data);
+  } catch (error) {
+    console.error("Cross-match result update error:", error.message);
+    return res.status(500).json({ error: "Unable to save the cross-match result." });
+  }
+});
+
+app.patch("/api/donor-responses/:id/infection-screening", requireAuth, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const results = req.body?.results;
+    const markers = ["hiv", "hepatitis_b", "hepatitis_c", "syphilis", "malaria"];
+    if (!isValidUUID(id)) return res.status(400).json({ error: "Invalid donor response ID." });
+    if (!results || typeof results !== "object" || Array.isArray(results) || markers.some((marker) => !["non_reactive", "reactive", "indeterminate"].includes(results[marker]))) {
+      return res.status(400).json({ error: "Enter a valid lab result for every required screening marker." });
+    }
+
+    const screeningStatus = Object.values(results).some((value) => value !== "non_reactive") ? "hold" : "cleared";
+    const { data, error } = await supabase
+      .from("donor_request_responses")
+      .update({
+        infection_screening: results,
+        infection_screening_status: screeningStatus,
+        infection_screened_by: req.user.id,
+        infection_screened_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .select("id, infection_screening, infection_screening_status, infection_screened_at")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: "Donor response not found." });
+    return res.json(data);
+  } catch (error) {
+    console.error("Infection screening update error:", error.message);
+    return res.status(500).json({ error: "Unable to save infection screening results." });
+  }
+});
+
 app.get(
   "/api/blood-requests/:id/donor-responses",
   requireRole("admin", "staff"),
@@ -1695,6 +1845,12 @@ app.get(
           id,
           response_status,
           current_location,
+          selected_time_slot,
+          crossmatch_status,
+          crossmatch_tested_at,
+          infection_screening,
+          infection_screening_status,
+          infection_screened_at,
           created_at,
           responded_at,
           donors (
@@ -1716,6 +1872,12 @@ app.get(
         response_id: item.id,
         response_status: item.response_status,
         current_location: item.current_location,
+        selected_time_slot: item.selected_time_slot || null,
+        crossmatch_status: item.crossmatch_status || "pending",
+        crossmatch_tested_at: item.crossmatch_tested_at || null,
+        infection_screening: item.infection_screening || {},
+        infection_screening_status: item.infection_screening_status || "pending",
+        infection_screened_at: item.infection_screened_at || null,
         created_at: item.created_at,
         responded_at: item.responded_at,
         donor: {
@@ -1868,6 +2030,10 @@ app.get("/api/inventory-check", (req, res) => {
 // START SERVER
 // ===============================
 
-app.listen(PORT, () => {
+app.listen(PORT, (err) => {
+  if (err) {
+    console.error(`Could not start server on port ${PORT}:`, err.message);
+    process.exit(1);
+  }
   console.log(`Server running on http://localhost:${PORT}`);
 });

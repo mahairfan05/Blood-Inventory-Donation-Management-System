@@ -8,6 +8,7 @@ export default function Layout() {
   const links = [
     { to: "/dashboard", label: "Dashboard" },
     { to: "/requests", label: "Requests" },
+    { to: "/donors", label: "Donors" },
     { to: "/inventory", label: "Inventory" },
     { to: "/transportation", label: "Transportation" },
     { to: "/reports", label: "Reports" },
