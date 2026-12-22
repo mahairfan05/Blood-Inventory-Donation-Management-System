@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { supabase } from "../lib/supabaseClient";
 
 const benefits = [
   { icon: "drop", title: "Save Lives", detail: "One donation at a time" },
@@ -28,32 +27,26 @@ function Brand({ footer = false }) {
 }
 
 export default function Homepage() {
-  const [stats, setStats] = useState({ donations: null, donors: null, hospitals: null });
+  const [showAboutDetails, setShowAboutDetails] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    async function loadStats() {
-      const [donations, donors, hospitals] = await Promise.all([
-        supabase.from("donations").select("id", { count: "exact", head: true }),
-        supabase.from("donors").select("id", { count: "exact", head: true }),
-        supabase.from("hospitals").select("id", { count: "exact", head: true }),
-      ]);
-      if (!active) return;
-      setStats({
-        donations: donations.error ? null : donations.count,
-        donors: donors.error ? null : donors.count,
-        hospitals: hospitals.error ? null : hospitals.count,
+    const scrollToHash = () => {
+      const sectionId = decodeURIComponent(window.location.hash.slice(1));
+      if (!sectionId) return;
+      window.requestAnimationFrame(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
-    }
-    loadStats();
-    return () => { active = false; };
+    };
+    scrollToHash();
+    window.addEventListener("hashchange", scrollToHash);
+    return () => window.removeEventListener("hashchange", scrollToHash);
   }, []);
 
-  const statistics = [
-    { label: "Donations recorded", value: stats.donations, icon: "drop" },
-    { label: "Registered donors", value: stats.donors, icon: "people" },
-    { label: "Partner hospitals", value: stats.hospitals, icon: "hospital" },
-  ];
+  function goToSection(event, sectionId) {
+    event.preventDefault();
+    window.history.replaceState(null, "", `#${sectionId}`);
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   return (
     <div className="min-h-screen overflow-hidden bg-white text-[#102b4c]">
@@ -61,11 +54,10 @@ export default function Homepage() {
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-5 py-3 sm:px-8 lg:flex-nowrap lg:px-12">
           <Brand />
           <nav aria-label="Main navigation" className="order-3 flex w-full items-center justify-center gap-5 overflow-x-auto pb-1 text-sm font-semibold sm:gap-8 lg:order-2 lg:w-auto lg:pb-0">
-            <a className="text-[#d71920]" href="#home">Home</a>
-            <a className="hover:text-[#d71920]" href="#about">About</a>
-            <a className="hover:text-[#d71920]" href="#benefits">Why Donate?</a>
-            <a className="hover:text-[#d71920]" href="#impact">Our Impact</a>
-            <a className="hover:text-[#d71920]" href="#contact">Contact</a>
+            <a className="text-[#d71920]" href="#home" onClick={(event) => goToSection(event, "home")}>Home</a>
+            <a className="hover:text-[#d71920]" href="#about" onClick={(event) => goToSection(event, "about")}>About</a>
+            <a className="hover:text-[#d71920]" href="#benefits" onClick={(event) => goToSection(event, "benefits")}>Why Donate?</a>
+            <a className="hover:text-[#d71920]" href="#contact" onClick={(event) => goToSection(event, "contact")}>Contact</a>
           </nav>
           <Link to="/login/staff" className="order-2 inline-flex items-center gap-2 rounded-full bg-[#102b4c] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#193d66] sm:text-sm lg:order-3">
             <span aria-hidden="true">♙</span> Staff / Admin Login
@@ -83,7 +75,7 @@ export default function Homepage() {
               <h1 className="text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">Welcome to<br /><span className="text-[#d71920]">Blood</span> Management<br className="hidden sm:block" /> System</h1>
               <p className="mt-5 max-w-lg text-lg leading-relaxed text-[#294361] sm:text-xl">Your one donation can help save lives.<br className="hidden sm:block" /> Be a donor, make a difference.</p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-                <Link to="/donor-request" className="inline-flex min-h-14 items-center justify-center gap-3 rounded-full bg-[#d71920] px-7 py-3 text-left font-bold text-white shadow-lg shadow-red-900/15 transition hover:-translate-y-0.5 hover:bg-[#b9151b]">
+                <Link to="/register" className="inline-flex min-h-14 items-center justify-center gap-3 rounded-full bg-[#d71920] px-7 py-3 text-left font-bold text-white shadow-lg shadow-red-900/15 transition hover:-translate-y-0.5 hover:bg-[#b9151b]">
                   <Icon name="drop" className="h-7 w-7" /><span>Donate Blood<span className="mt-0.5 block text-xs font-medium text-red-100">Become a donor <span aria-hidden="true">→</span></span></span>
                 </Link>
                 <Link to="/login/donor" className="inline-flex min-h-14 items-center justify-center gap-3 rounded-full border border-[#102b4c] bg-white/85 px-6 py-3 font-bold transition hover:-translate-y-0.5 hover:bg-white">
@@ -126,11 +118,29 @@ export default function Homepage() {
             <span className="absolute left-8 top-7 text-5xl text-red-200" aria-hidden="true">+</span><span className="absolute right-8 top-12 text-4xl text-red-200" aria-hidden="true">+</span>
             <svg viewBox="0 0 240 180" className="h-40 w-56 text-[#d71920]" fill="none" aria-hidden="true"><path d="M120 152S33 101 33 58c0-37 47-47 87-4 40-43 87-33 87 4 0 43-87 94-87 94Z" fill="currentColor"/><path d="M52 91h32l10-17 15 38 13-27 9 8h56" stroke="white" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><path d="M120 6v19m-10-9h20" stroke="#a7141b" strokeWidth="5" strokeLinecap="round"/></svg>
           </div>
-          <div className="grid gap-8 xl:grid-cols-[0.9fr_1.1fr] xl:items-center">
-            <div><p className="text-sm font-bold uppercase tracking-[0.16em] text-[#d71920]">About us</p><h2 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">About <span className="text-[#d71920]">BloodLink</span></h2><p className="mt-4 leading-7 text-[#294361]">A blood inventory and donation management system designed to connect donors with people in need and help healthcare teams manage blood supplies efficiently.</p><a href="#benefits" className="mt-5 inline-flex items-center gap-2 rounded-full border border-[#d71920] px-5 py-2.5 text-sm font-bold text-[#d71920] transition hover:bg-red-50">Learn More <span aria-hidden="true">→</span></a></div>
-            <div id="impact" className="scroll-mt-24 grid gap-4 sm:grid-cols-3">
-              {statistics.map((stat) => <div key={stat.label} className="flex min-h-36 flex-col items-center justify-center rounded-2xl border border-rose-100 bg-gradient-to-b from-white to-rose-50/70 p-5 text-center shadow-sm"><span className="text-[#d71920]"><Icon name={stat.icon} className="h-8 w-8" /></span><strong className="mt-2 text-3xl font-extrabold text-[#102b4c]">{stat.value === null ? "—" : stat.value.toLocaleString()}</strong><span className="mt-1 text-sm font-medium">{stat.label}</span></div>)}
-            </div>
+          <div className="max-w-3xl">
+            <p className="text-sm font-bold uppercase tracking-[0.16em] text-[#d71920]">About us</p>
+            <h2 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">About <span className="text-[#d71920]">BloodLink</span></h2>
+            <p className="mt-4 leading-7 text-[#294361]">A blood inventory and donation management system designed to connect donors with people in need and help healthcare teams manage blood supplies efficiently.</p>
+            <button
+              type="button"
+              aria-expanded={showAboutDetails}
+              aria-controls="about-details"
+              onClick={() => setShowAboutDetails((visible) => !visible)}
+              className="mt-5 inline-flex items-center gap-2 rounded-full border border-[#d71920] px-5 py-2.5 text-sm font-bold text-[#d71920] transition hover:bg-red-50"
+            >
+              {showAboutDetails ? "Show Less" : "Learn More"}
+            </button>
+            {showAboutDetails && (
+              <div id="about-details" className="mt-5 rounded-2xl border border-rose-100 bg-rose-50/60 p-5 text-sm leading-6 text-[#294361]">
+                <h3 className="font-bold text-[#102b4c]">How BloodLink helps</h3>
+                <ul className="mt-3 list-disc space-y-2 pl-5">
+                  <li>Potential donors can submit an application for staff screening and review.</li>
+                  <li>Eligible donors can see approved requests matching their registered blood group and respond with an available time.</li>
+                  <li>Staff can coordinate donor transportation and keep track of blood inventory and expiry dates.</li>
+                </ul>
+              </div>
+            )}
           </div>
         </section>
       </main>

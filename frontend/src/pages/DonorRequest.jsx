@@ -4,7 +4,6 @@ import { apiFetch } from "../lib/api";
 
 const initialForm = {
   full_name: "",
-  email: "",
   phone: "",
   date_of_birth: "",
   gender: "",
@@ -12,6 +11,8 @@ const initialForm = {
   city: "",
   address: "",
   medical_history: "",
+  medical_history_items: [],
+  medical_history_details: "",
   previous_donation_history: "",
   previous_donation_details: "",
   consent: false,
@@ -37,19 +38,52 @@ export default function DonorRequest() {
 
   function handleChange(event) {
     const { name, value, checked, type } = event.target;
+    if (name === "medical_history_items") {
+      setForm((current) => {
+        const items = current.medical_history_items || [];
+        const nextItems = value === "none"
+          ? (checked ? ["none"] : [])
+          : checked
+            ? [...items.filter((item) => item !== "none"), value]
+            : items.filter((item) => item !== value);
+        return { ...current, medical_history_items: nextItems };
+      });
+      return;
+    }
     setForm((current) => ({ ...current, [name]: type === "checkbox" ? checked : value }));
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
+    const medicalHistoryLabels = {
+      unwell: "Feeling unwell today or recent fever/illness",
+      medication: "Currently taking medication, including antibiotics",
+      procedure: "Recent surgery, dental procedure, or medical treatment",
+      transfusion: "Recent blood transfusion",
+      exposure: "Recent tattoo, piercing, acupuncture, or needle-stick",
+      condition: "A current or previous medical condition relevant to donation",
+      pregnancy: "Pregnancy, recent delivery, or breastfeeding (if applicable)",
+      travel: "Recent travel to a malaria-risk area",
+      other: "Other relevant health information",
+      none: "None of the listed topics to report",
+    };
+    const selectedHistory = (form.medical_history_items || []).map((item) => medicalHistoryLabels[item]);
+    const medicalHistory = [
+      selectedHistory.join("; "),
+      form.medical_history_details.trim() ? `Additional details: ${form.medical_history_details.trim()}` : "",
+    ].filter(Boolean).join("\n");
+    if (!medicalHistory) {
+      setError("Select a relevant checkbox or choose ‘None of the above’.");
+      return;
+    }
     setSubmitting(true);
 
     try {
       const response = await apiFetch("/api/donor-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, medical_history: medicalHistory }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not submit your request.");
@@ -103,7 +137,7 @@ export default function DonorRequest() {
                 <p className="mt-1 text-sm text-slate-500">Fields marked * are required.</p>
                 <div className="mt-5 grid gap-5 sm:grid-cols-2">
                   <FormField label="Full name" name="full_name" autoComplete="name" minLength={2} maxLength={120} value={form.full_name} onChange={handleChange} placeholder="Your full name" />
-                  <FormField label="Email address" name="email" type="email" autoComplete="email" maxLength={254} value={form.email} onChange={handleChange} placeholder="you@example.com" />
+                  
                   <FormField label="Phone number" name="phone" type="tel" autoComplete="tel" minLength={7} maxLength={30} value={form.phone} onChange={handleChange} placeholder="e.g. +92 300 1234567" />
                   <FormField label="Date of birth" name="date_of_birth" type="date" max={new Date().toISOString().slice(0, 10)} value={form.date_of_birth} onChange={handleChange} />
                   <label className={labelClass} htmlFor="gender">Gender<span className="ml-1 text-red-600" aria-hidden="true">*</span>
@@ -123,8 +157,30 @@ export default function DonorRequest() {
                 <h2 className="text-lg font-bold text-[#102b4c]">Health and donation history</h2>
                 <p className="mt-1 text-sm text-slate-500">This information helps staff prepare for a safe screening. Please enter “None” if you have nothing to report.</p>
                 <div className="mt-5 space-y-5">
-                  <label className={labelClass} htmlFor="medical_history">Relevant medical history<span className="ml-1 text-red-600" aria-hidden="true">*</span>
-                    <textarea id="medical_history" name="medical_history" value={form.medical_history} onChange={handleChange} required minLength={1} maxLength={3000} rows={4} placeholder="Relevant conditions, medications, or ‘None’" className={inputClass} />
+                  <fieldset>
+                    <legend className={labelClass}>Medical history topics<span className="ml-1 text-red-600" aria-hidden="true">*</span></legend>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      {[
+                        ["unwell", "Feeling unwell today or recent fever/illness"],
+                        ["medication", "Currently taking medication, including antibiotics"],
+                        ["procedure", "Recent surgery, dental procedure, or medical treatment"],
+                        ["transfusion", "Recent blood transfusion"],
+                        ["exposure", "Recent tattoo, piercing, acupuncture, or needle-stick"],
+                        ["condition", "A current or previous medical condition relevant to donation"],
+                        ["pregnancy", "Pregnancy, recent delivery, or breastfeeding (if applicable)"],
+                        ["travel", "Recent travel to a malaria-risk area"],
+                        ["other", "Other relevant health information"],
+                        ["none", "None of the above"],
+                      ].map(([value, label]) => (
+                        <label key={value} className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm leading-5 text-slate-700 hover:bg-slate-50">
+                          <input type="checkbox" name="medical_history_items" value={value} checked={(form.medical_history_items || []).includes(value)} onChange={handleChange} className="mt-0.5 h-4 w-4 shrink-0 accent-red-600" />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <label className={labelClass} htmlFor="medical_history_details">Details for selected topics <span className="font-normal text-slate-500">(optional)</span>
+                    <textarea id="medical_history_details" name="medical_history_details" value={form.medical_history_details} onChange={handleChange} maxLength={2500} rows={4} placeholder="Add dates or details you want the medical reviewer to know" className={inputClass} />
                   </label>
                   <label className={labelClass} htmlFor="previous_donation_history">Have you donated blood before?<span className="ml-1 text-red-600" aria-hidden="true">*</span>
                     <select id="previous_donation_history" name="previous_donation_history" value={form.previous_donation_history} onChange={handleChange} required className={inputClass}><option value="">Select an option</option><option value="no">No previous donations</option><option value="yes">Yes, I have donated before</option></select>
