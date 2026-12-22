@@ -1,3 +1,4 @@
+
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -25,11 +26,6 @@ import Homepage from "./pages/Homepage.jsx";
 import DonorRequest from "./pages/DonorRequest.jsx";
 
 import { apiFetch } from "./lib/api";
-
-function getRelation(value) {
-  if (Array.isArray(value)) return value[0] || {};
-  return value || {};
-}
 
 function formatRideStatus(status = "pending") {
   return status
@@ -80,6 +76,7 @@ function DonorDashboard() {
       }
 
       const donorData = result.donor || result.data || result;
+
       setDonor(donorData);
       setOriginalDonor({ ...donorData });
     } catch (err) {
@@ -139,6 +136,35 @@ function DonorDashboard() {
       setTransportError(err.message);
     } finally {
       setTransportLoading(false);
+    }
+  }
+
+  async function updateJourneyStatus(transportationId, status) {
+    try {
+      setTransportError("");
+
+      const response = await apiFetch(
+        `/api/donors/me/transportation/${transportationId}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ status }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Could not update your journey status."
+        );
+      }
+
+      await loadTransportation();
+    } catch (err) {
+      setTransportError(err.message);
     }
   }
 
@@ -306,7 +332,7 @@ function DonorDashboard() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FFF8FA]">
+      <div className="flex min-h-screen items-center justify-center bg-[#EFF6FC]">
         <div className="text-center">
           <div className="text-4xl text-[#A83F60]">♡</div>
           <p className="mt-3 text-sm text-[#876B76]">
@@ -326,12 +352,14 @@ function DonorDashboard() {
             Donor Portal
           </h1>
           <p className="mt-3 text-sm text-red-600">{error}</p>
+
           <button
             onClick={loadDonor}
             className="mt-6 rounded-xl bg-[#A83F60] px-6 py-3 text-sm font-semibold text-white hover:bg-[#87324F]"
           >
             Try Again
           </button>
+
           <button
             onClick={handleLogout}
             className="ml-2 rounded-xl border border-[#EBD5DD] px-6 py-3 text-sm font-medium text-[#713247] hover:bg-[#FFF4F7]"
@@ -344,26 +372,27 @@ function DonorDashboard() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FFF8FA] md:flex-row">
+    <div className="flex min-h-screen flex-col bg-[#EFF6FC] md:flex-row">
       {/* LEFT SIDEBAR */}
-      <aside className="flex w-full flex-col border-r border-[#F0DDE4] bg-[#FCEEF3] md:min-h-screen md:w-64 md:shrink-0">
-        <div className="border-b border-[#F0DDE4] px-6 py-7">
+      <aside className="flex w-full flex-col border-r border-slate-200 bg-white md:min-h-screen md:w-64 md:shrink-0">
+        <div className="border-b border-slate-200 px-6 py-7">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#A83F60] text-2xl text-white">
-              ♡
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#D71920] text-2xl font-bold text-white">
+              ♥
             </div>
+
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-[#713247]">
+              <h1 className="text-xl font-bold tracking-tight text-[#142D4E]">
                 BloodLink
               </h1>
-              <p className="text-xs text-[#987684]">Donor Portal</p>
+              <p className="text-xs text-slate-500">Donor Community</p>
             </div>
           </div>
         </div>
 
         <div className="px-4 py-6">
-          <p className="mb-4 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-[#A18490]">
-            Main Menu
+          <p className="mb-4 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+            YOUR SPACE
           </p>
 
           <nav className="flex flex-wrap gap-2 md:flex-col">
@@ -375,24 +404,19 @@ function DonorDashboard() {
                   setError("");
                   setSuccess("");
 
-                  if (item.id === "notifications") {
-                    loadNotifications();
-                  }
-
-                  if (item.id === "transportation") {
-                    loadTransportation();
-                  }
+                  if (item.id === "notifications") loadNotifications();
+                  if (item.id === "transportation") loadTransportation();
                 }}
                 className={`flex items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${activePage === item.id
-                  ? "bg-[#A83F60] text-white shadow-md shadow-[#A83F60]/15"
-                  : "text-[#795563] hover:bg-white hover:text-[#A83F60]"
+                    ? "bg-[#D71920] text-white shadow-md shadow-red-900/10"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-[#142D4E]"
                   }`}
               >
                 <span className="text-lg">{item.icon}</span>
                 <span>{item.label}</span>
 
                 {item.id === "notifications" && pendingCount > 0 && (
-                  <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs font-bold text-[#A83F60]">
+                  <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs font-bold text-[#D71920]">
                     {pendingCount}
                   </span>
                 )}
@@ -402,19 +426,19 @@ function DonorDashboard() {
         </div>
 
         <div className="mt-auto hidden px-4 pb-6 md:block">
-          <div className="rounded-2xl border border-[#F0DDE4] bg-white p-4">
-            <div className="text-xl text-[#A83F60]">♡</div>
-            <p className="mt-2 text-sm font-semibold text-[#713247]">
-              Every donation matters.
+          <div className="rounded-2xl border border-slate-200 bg-[#F5F7FA] p-4">
+            <div className="text-xl text-[#D71920]">♥</div>
+            <p className="mt-2 text-sm font-semibold text-[#142D4E]">
+              Your kindness matters.
             </p>
-            <p className="mt-1 text-xs leading-5 text-[#987684]">
-              Your kindness can make a difference in someone's life.
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              Every donor helps bring hope to someone who needs it.
             </p>
           </div>
 
           <button
             onClick={handleLogout}
-            className="mt-5 flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-[#8D5267] transition hover:bg-white hover:text-[#A83F60]"
+            className="mt-5 flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 hover:text-[#D71920]"
           >
             <span className="text-lg">↪</span>
             Log Out
@@ -424,9 +448,9 @@ function DonorDashboard() {
         <div className="px-4 pb-4 md:hidden">
           <button
             onClick={handleLogout}
-            className="rounded-xl px-4 py-2 text-sm font-medium text-[#A83F60] hover:bg-white"
+            className="rounded-xl px-4 py-2 text-sm font-medium text-[#D71920] hover:bg-slate-50"
           >
-            ↪ Log Out
+            Log Out
           </button>
         </div>
       </aside>
@@ -435,11 +459,11 @@ function DonorDashboard() {
       <main className="min-w-0 flex-1 px-5 py-7 md:px-10 md:py-9">
         <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-[#A18490]">
+            <p className="text-sm font-medium text-slate-500">
               BloodLink / Donor Portal
             </p>
 
-            <h2 className="mt-2 text-2xl font-bold text-[#713247] md:text-3xl">
+            <h2 className="mt-2 text-2xl font-bold text-[#142D4E] md:text-3xl">
               {activePage === "dashboard" && "Dashboard"}
               {activePage === "notifications" && "Notifications"}
               {activePage === "transportation" && "My Transportation"}
@@ -447,17 +471,22 @@ function DonorDashboard() {
               {activePage === "blood" && "Blood Details"}
               {activePage === "history" && "Donation History"}
             </h2>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Manage your donor information and stay connected with BloodLink.
+            </p>
           </div>
 
-          <div className="flex items-center gap-3 rounded-xl border border-[#F0DDE4] bg-white px-4 py-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FCEEF3] font-bold text-[#A83F60]">
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EAF0F7] font-bold text-[#142D4E]">
               {donor?.full_name?.charAt(0)?.toUpperCase() || "D"}
             </div>
+
             <div>
-              <p className="text-sm font-semibold text-[#713247]">
+              <p className="text-sm font-semibold text-[#142D4E]">
                 {donor?.full_name || "Donor"}
               </p>
-              <p className="text-xs text-[#987684]">Donor Account</p>
+              <p className="text-xs text-slate-500">Donor Account</p>
             </div>
           </div>
         </header>
@@ -477,34 +506,38 @@ function DonorDashboard() {
         {/* DASHBOARD PAGE */}
         {activePage === "dashboard" && (
           <div className="space-y-7">
-            <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#913B59] to-[#B75C79] p-7 text-white shadow-sm md:p-9">
+            <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#142D4E] to-[#244B73] p-7 text-white shadow-sm md:p-9">
               <div className="relative z-10 max-w-xl">
-                <p className="text-sm font-medium text-[#F9DDE7]">
-                  YOUR DONOR SPACE
+                <p className="text-sm font-semibold tracking-wider text-red-200">
+                  YOUR DONOR COMMUNITY
                 </p>
+
                 <h3 className="mt-3 text-2xl font-bold md:text-3xl">
                   Hello, {donor?.full_name?.split(" ")[0] || "Donor"}!
                 </h3>
-                <p className="mt-3 max-w-md text-sm leading-6 text-[#FCEAF0]">
-                  Thank you for being part of BloodLink. Your generosity
-                  helps make a meaningful difference in people's lives.
+
+                <p className="mt-3 max-w-md text-sm leading-6 text-slate-200">
+                  Every donation tells a story of hope. Thank you for being part
+                  of BloodLink and helping make a difference in someone's life.
                 </p>
+
                 <button
                   onClick={() => setActivePage("profile")}
-                  className="mt-6 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#913B59] transition hover:bg-[#FCEEF3]"
+                  className="mt-6 rounded-xl bg-[#D71920] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#B51219]"
                 >
                   View My Profile →
                 </button>
               </div>
+
               <div className="pointer-events-none absolute -right-5 -top-12 text-[190px] font-light text-white/10">
-                ♡
+                ♥
               </div>
             </section>
 
             <section>
               <div className="mb-4">
-                <h3 className="text-lg font-bold text-[#713247]">
-                  Your Overview
+                <h3 className="text-lg font-bold text-[#142D4E]">
+                  A quick look at your donor information.
                 </h3>
                 <p className="mt-1 text-sm text-[#987684]">
                   A quick look at your donor information.
@@ -540,10 +573,10 @@ function DonorDashboard() {
                   </div>
                   <h4
                     className={`mt-4 text-2xl font-bold ${donor?.is_eligible === true
-                      ? "text-emerald-600"
-                      : donor?.is_eligible === false
-                        ? "text-red-600"
-                        : "text-[#987684]"
+                        ? "text-emerald-600"
+                        : donor?.is_eligible === false
+                          ? "text-red-600"
+                          : "text-[#987684]"
                       }`}
                   >
                     {donor?.is_eligible === true
@@ -689,6 +722,7 @@ function DonorDashboard() {
                     Blood requests that match your registered blood group.
                   </p>
                 </div>
+
                 <button
                   onClick={loadNotifications}
                   disabled={notificationsLoading}
@@ -708,6 +742,7 @@ function DonorDashboard() {
               </div>
             </div>
 
+            {/* ACCEPTED DONATIONS */}
             {acceptedNotifications.length > 0 && (
               <section className="space-y-4">
                 <div>
@@ -746,6 +781,7 @@ function DonorDashboard() {
                             {destination || "Hospital details unavailable"}
                           </p>
                         </div>
+
                         <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
                           ACCEPTED
                         </span>
@@ -760,6 +796,7 @@ function DonorDashboard() {
                             {pickupLocation || "Location unavailable"}
                           </p>
                         </div>
+
                         <div>
                           <p className="text-xs text-[#A18490]">
                             Hospital Destination
@@ -784,6 +821,7 @@ function DonorDashboard() {
                         >
                           ↗ Get Directions
                         </button>
+
                         <button
                           onClick={() =>
                             window.open(
@@ -808,6 +846,7 @@ function DonorDashboard() {
               </section>
             )}
 
+            {/* PENDING DONATIONS */}
             {notificationsLoading ? (
               <div className="rounded-2xl border border-[#F0DDE4] bg-white p-10 text-center">
                 <p className="text-sm text-[#987684]">
@@ -825,186 +864,165 @@ function DonorDashboard() {
                 </p>
               </div>
             ) : (
-              pendingNotifications.map((item) => (
-                <article
-                  key={item.response_id}
-                  className="rounded-2xl border border-[#F0DDE4] bg-white p-6 shadow-sm"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#A18490]">
-                        Blood Donation Request
-                      </p>
-                      <h3 className="mt-2 text-lg font-bold text-[#713247]">
-                        {item.patient_name || "Patient"}
-                      </h3>
-                      <p className="mt-1 text-sm text-[#987684]">
-                        {item.hospital || "Hospital not specified"}
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700">
-                      PENDING
-                    </span>
-                  </div>
+              <div className="space-y-4">
+                {pendingNotifications.map((item) => {
+                  const urgency = (item.urgency || "normal").toLowerCase();
 
-                  <div className="mt-5 grid gap-4 rounded-xl bg-[#FFF8FA] p-4 sm:grid-cols-2 lg:grid-cols-3">
-                    <div>
-                      <p className="text-xs text-[#A18490]">Blood Group</p>
-                      <p className="mt-1 font-semibold text-[#A83F60]">
-                        {item.blood_group ||
-                          item.blood_groups?.name ||
-                          bloodGroup}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#A18490]">Units Required</p>
-                      <p className="mt-1 font-semibold text-[#713247]">
-                        {item.units_required ?? "Not specified"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#A18490]">Required Date</p>
-                      <p className="mt-1 font-semibold text-[#713247]">
-                        {item.required_date || "Not specified"}
-                      </p>
-                    </div>
-                  </div>
+                  const urgencyStyle =
+                    urgency === "emergency" || urgency === "critical"
+                      ? "bg-red-100 text-red-700"
+                      : urgency === "urgent"
+                        ? "bg-orange-100 text-orange-700"
+                        : "bg-blue-100 text-blue-700";
 
-                  <div className="mt-5 space-y-4">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#A18490]">
-                        Diagnosis
-                      </p>
-                      <p className="mt-1 text-sm text-[#713247]">
-                        {item.diagnosis || "Not provided"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#A18490]">
-                        Urgency
-                      </p>
-                      <p
-                        className={`mt-1 text-sm font-semibold ${item.urgency === "critical"
-                          ? "text-red-600"
-                          : item.urgency === "urgent"
-                            ? "text-orange-600"
-                            : "text-[#713247]"
-                          }`}
-                      >
-                        {item.urgency
-                          ? item.urgency.charAt(0).toUpperCase() +
-                          item.urgency.slice(1)
-                          : "Not specified"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#A18490]">
-                        Available Time Slots
-                      </p>
-                      {Array.isArray(item.time_slots) &&
-                        item.time_slots.length > 0 ? (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {item.time_slots.map((slot, index) => (
-                            <span
-                              key={`${slot}-${index}`}
-                              className="rounded-lg bg-[#FCEEF3] px-3 py-2 text-xs font-medium text-[#A83F60]"
-                            >
-                              {slot}
+                  return (
+                    <article
+                      key={item.response_id}
+                      className="rounded-2xl border border-[#F0DDE4] bg-white p-5 shadow-sm"
+                    >
+                      {/* CARD HEADER */}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-lg font-bold text-[#27364B]">
+                            Blood Donation Request
+                          </h3>
+
+                          <p className="mt-1 text-sm text-gray-600">
+                            Patient:{" "}
+                            <span className="font-semibold text-gray-800">
+                              {item.patient_name || "Not specified"}
                             </span>
-                          ))}
+                          </p>
                         </div>
-                      ) : (
-                        <p className="mt-1 text-sm text-[#713247]">
-                          Not provided
+
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${urgencyStyle}`}
+                        >
+                          {urgency}
+                        </span>
+                      </div>
+
+                      {/* HOSPITAL */}
+                      <div className="mt-5 rounded-xl bg-[#FFF5F7] p-4">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                          Hospital / Medical Center
                         </p>
-                      )}
-                    </div>
-                    {item.case_description && (
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-[#A18490]">
-                          Additional Information
-                        </p>
-                        <p className="mt-1 text-sm leading-6 text-[#713247]">
-                          {item.case_description}
+
+                        <p className="mt-1 font-semibold text-[#A83F60]">
+                          {item.hospital || "Not specified"}
                         </p>
                       </div>
-                    )}
-                  </div>
 
-                  <div className="mt-6 border-t border-[#F0DDE4] pt-5">
-                    {selectedRequest === item.response_id ? (
-                      <div className="space-y-3">
-                        <label className="block text-sm font-semibold text-[#795563]">
-                          Your Current Location
+                      {/* REQUEST DETAILS */}
+                      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div className="rounded-xl bg-gray-50 p-4">
+                          <p className="text-xs text-gray-500">Blood Group</p>
+                          <p className="mt-1 text-lg font-bold text-[#A83F60]">
+                            {item.blood_group ||
+                              item.blood_groups?.name ||
+                              bloodGroup}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl bg-gray-50 p-4">
+                          <p className="text-xs text-gray-500">
+                            Units Required
+                          </p>
+                          <p className="mt-1 text-lg font-bold text-[#27364B]">
+                            {item.units_required ?? "Not specified"}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl bg-gray-50 p-4">
+                          <p className="text-xs text-gray-500">Required Date</p>
+                          <p className="mt-1 text-sm font-bold text-[#27364B]">
+                            {item.required_date
+                              ? new Date(item.required_date).toLocaleDateString()
+                              : "Not specified"}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* ACCEPTANCE LOCATION */}
+                      {selectedRequest === item.response_id ? (
+                        <div className="mt-5 space-y-3 rounded-xl border border-[#F0DDE4] bg-[#FFF9FA] p-4">
+                          <label className="block text-sm font-semibold text-gray-700">
+                            Enter your current location
+                          </label>
+
                           <input
                             type="text"
                             value={currentLocation}
                             onChange={(e) =>
                               setCurrentLocation(e.target.value)
                             }
-                            placeholder="Enter your current location"
-                            className={inputClass}
+                            placeholder="Enter your pickup location"
+                            className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-[#A83F60]"
                           />
-                        </label>
-                        <p className="text-xs text-[#987684]">
-                          Provide your current location so the blood bank
-                          staff can coordinate with you.
-                        </p>
-                        <div className="flex flex-wrap gap-3">
-                          <button
-                            onClick={() =>
-                              respondToRequest("accept", item.response_id)
-                            }
-                            disabled={responding}
-                            className="rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F] disabled:opacity-50"
-                          >
-                            {responding
-                              ? "Submitting..."
-                              : "Confirm Acceptance"}
-                          </button>
+
+                          <p className="text-xs text-gray-500">
+                            Provide your current location so the blood bank
+                            staff can coordinate your transportation.
+                          </p>
+
+                          <div className="flex flex-wrap gap-3">
+                            <button
+                              onClick={() =>
+                                respondToRequest("accept", item.response_id)
+                              }
+                              disabled={responding}
+                              className="rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F] disabled:opacity-50"
+                            >
+                              {responding
+                                ? "Processing..."
+                                : "Confirm Acceptance"}
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                setSelectedRequest(null);
+                                setCurrentLocation("");
+                                setError("");
+                              }}
+                              disabled={responding}
+                              className="rounded-xl border border-gray-300 px-5 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        /* ACCEPT / DECLINE */
+                        <div className="mt-5 flex flex-wrap gap-3">
                           <button
                             onClick={() => {
-                              setSelectedRequest(null);
+                              setSelectedRequest(item.response_id);
                               setCurrentLocation("");
                               setError("");
                             }}
-                            disabled={responding}
-                            className="rounded-xl border border-[#EBD5DD] px-5 py-3 text-sm font-semibold text-[#795563] hover:bg-[#FFF4F7]"
+                            className="flex-1 rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F]"
                           >
-                            Cancel
+                            Accept Request
+                          </button>
+
+                          <button
+                            onClick={() =>
+                              respondToRequest("decline", item.response_id)
+                            }
+                            disabled={responding}
+                            className="flex-1 rounded-xl border border-gray-300 px-5 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+                          >
+                            Decline
                           </button>
                         </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap gap-3">
-                        <button
-                          onClick={() => {
-                            setSelectedRequest(item.response_id);
-                            setCurrentLocation("");
-                            setError("");
-                          }}
-                          className="rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F]"
-                        >
-                          Accept Request
-                        </button>
-                        <button
-                          onClick={() =>
-                            respondToRequest("decline", item.response_id)
-                          }
-                          disabled={responding}
-                          className="rounded-xl border border-[#EBD5DD] px-5 py-3 text-sm font-semibold text-[#795563] hover:bg-[#FFF4F7] disabled:opacity-50"
-                        >
-                          {responding ? "Submitting..." : "Decline"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </article>
-              ))
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
             )}
           </section>
         )}
-
 
         {/* MY TRANSPORTATION PAGE */}
         {activePage === "transportation" && (
@@ -1049,8 +1067,8 @@ function DonorDashboard() {
                   No transportation details available yet
                 </h4>
                 <p className="mt-2 text-sm text-[#987684]">
-                  Your ride link and status will appear here once the blood
-                  bank staff arranges your transportation.
+                  Your ride link and status will appear here once the blood bank
+                  staff arranges your transportation.
                 </p>
               </div>
             ) : (
@@ -1089,6 +1107,7 @@ function DonorDashboard() {
                       </span>
                     </div>
 
+                    {/* RIDE LINK */}
                     {record.ride_link ? (
                       <a
                         href={record.ride_link}
@@ -1104,6 +1123,36 @@ function DonorDashboard() {
                           Your inDrive ride link has not been added yet.
                         </p>
                       </div>
+                    )}
+
+                    {/* DONOR JOURNEY ACTIONS */}
+                    {status === "arranged" && (
+                      <button
+                        onClick={() =>
+                          updateJourneyStatus(record.id, "on_the_way")
+                        }
+                        className="mt-5 w-full rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#87324F]"
+                      >
+                        🚗 I've Started My Journey
+                      </button>
+                    )}
+
+                    {status === "on_the_way" && (
+                      <button
+                        onClick={() =>
+                          updateJourneyStatus(record.id, "completed")
+                        }
+                        className="mt-5 w-full rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700"
+                      >
+                        ✓ I've Arrived
+                      </button>
+                    )}
+
+                    {status === "completed" && (
+                      <p className="mt-5 rounded-xl bg-emerald-50 p-4 text-center text-sm font-semibold text-emerald-700">
+                        Your journey has been completed. Thank you for
+                        donating! ❤️
+                      </p>
                     )}
                   </article>
                 );
@@ -1123,8 +1172,8 @@ function DonorDashboard() {
                 Personal Information
               </h3>
               <p className="mt-1 text-sm text-[#987684]">
-                Update only the information you want to change. All fields
-                are optional.
+                Update only the information you want to change. All fields are
+                optional.
               </p>
             </div>
 
@@ -1140,6 +1189,7 @@ function DonorDashboard() {
                     placeholder="Enter your full name"
                   />
                 </label>
+
                 <label className="block text-sm font-semibold text-[#795563]">
                   Phone Number
                   <input
@@ -1150,6 +1200,7 @@ function DonorDashboard() {
                     placeholder="Enter your phone number"
                   />
                 </label>
+
                 <label className="block text-sm font-semibold text-[#795563]">
                   City
                   <input
@@ -1160,6 +1211,7 @@ function DonorDashboard() {
                     placeholder="Enter your city"
                   />
                 </label>
+
                 <label className="block text-sm font-semibold text-[#795563]">
                   Date of Birth
                   <input
@@ -1170,6 +1222,7 @@ function DonorDashboard() {
                     className={inputClass}
                   />
                 </label>
+
                 <label className="block text-sm font-semibold text-[#795563] md:col-span-2">
                   Permanent Address
                   <textarea
@@ -1181,6 +1234,7 @@ function DonorDashboard() {
                     placeholder="Enter your complete permanent address"
                   />
                 </label>
+
                 <label className="block text-sm font-semibold text-[#795563] md:col-span-2">
                   Occupation
                   <input
@@ -1236,10 +1290,10 @@ function DonorDashboard() {
                   </p>
                   <p
                     className={`mt-3 text-2xl font-bold ${donor?.is_eligible === true
-                      ? "text-emerald-600"
-                      : donor?.is_eligible === false
-                        ? "text-red-600"
-                        : "text-[#987684]"
+                        ? "text-emerald-600"
+                        : donor?.is_eligible === false
+                          ? "text-red-600"
+                          : "text-[#987684]"
                       }`}
                   >
                     {donor?.is_eligible === true
@@ -1266,9 +1320,9 @@ function DonorDashboard() {
             </section>
 
             <p className="text-xs leading-5 text-[#987684]">
-              Your blood group and eligibility information are managed
-              through the donor management system. Contact the blood
-              bank staff if these details need correction.
+              Your blood group and eligibility information are managed through
+              the donor management system. Contact the blood bank staff if
+              these details need correction.
             </p>
           </div>
         )}
@@ -1285,6 +1339,7 @@ function DonorDashboard() {
                   View and search your recorded donations.
                 </p>
               </div>
+
               <div className="rounded-xl bg-[#FCEEF3] px-4 py-2">
                 <p className="text-xs text-[#987684]">Total Donations</p>
                 <p className="text-xl font-bold text-[#A83F60]">
@@ -1339,6 +1394,7 @@ function DonorDashboard() {
                         </p>
                       </div>
                     </div>
+
                     <div className="text-right">
                       <p className="font-bold text-[#A83F60]">
                         {item.quantity_units ?? "—"} units
@@ -1370,10 +1426,7 @@ createRoot(document.getElementById("root")).render(
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          <Route
-            path="/"
-            element={<Homepage />}
-          />
+          <Route path="/" element={<Homepage />} />
 
           <Route path="/login" element={<LoginChooser />} />
           <Route path="/login/donor" element={<Login audience="donor" />} />
@@ -1400,10 +1453,7 @@ createRoot(document.getElementById("root")).render(
             />
           </Route>
 
-          <Route
-            path="*"
-            element={<Navigate to="/" replace />}
-          />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>
