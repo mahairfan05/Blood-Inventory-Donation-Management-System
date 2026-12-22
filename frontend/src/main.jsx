@@ -1,5 +1,5 @@
 
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -19,11 +19,14 @@ import Transportation from "./pages/Transportation.jsx";
 
 import Login, { LoginChooser } from "./pages/Login.jsx";
 import RegisterDonor from "./pages/RegisterDonor.jsx";
+// import ForgotPassword from "./pages/ForgotPassword.jsx";
+// import ResetPassword from "./pages/ResetPassword.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Inventory from "./pages/Inventory.jsx";
 import Reports from "./pages/Reports.jsx";
 import Homepage from "./pages/Homepage.jsx";
 import DonorRequest from "./pages/DonorRequest.jsx";
+import Donors from "./pages/Donors.jsx";
 
 import { apiFetch } from "./lib/api";
 
@@ -44,11 +47,13 @@ function DonorDashboard() {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [activePage, setActivePage] = useState("dashboard");
+  const [showCertificate, setShowCertificate] = useState(false);
 
   const [notifications, setNotifications] = useState([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [currentLocation, setCurrentLocation] = useState("");
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState("");
   const [responding, setResponding] = useState(false);
 
   // Transportation states
@@ -111,9 +116,9 @@ function DonorDashboard() {
     }
   }
 
-  async function loadTransportation() {
+  const loadTransportation = useCallback(async ({ silent = false } = {}) => {
     try {
-      setTransportLoading(true);
+      if (!silent) setTransportLoading(true);
       setTransportError("");
 
       const response = await apiFetch("/api/donors/me/transportation");
@@ -135,9 +140,19 @@ function DonorDashboard() {
     } catch (err) {
       setTransportError(err.message);
     } finally {
-      setTransportLoading(false);
+      if (!silent) setTransportLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (activePage !== "transportation") return undefined;
+
+    const refreshId = window.setInterval(() => {
+      loadTransportation({ silent: true });
+    }, 15000);
+
+    return () => window.clearInterval(refreshId);
+  }, [activePage, loadTransportation]);
 
   async function updateJourneyStatus(transportationId, status) {
     try {
@@ -183,6 +198,17 @@ function DonorDashboard() {
         return;
       }
 
+      if (
+        action === "accept" &&
+        selectedRequest &&
+        notifications.find((item) => item.response_id === responseId)
+          ?.time_slots?.length > 0 &&
+        !selectedTimeSlot
+      ) {
+        setError("Please select an available donation time.");
+        return;
+      }
+
       const response = await apiFetch(
         `/api/donors/me/notifications/${responseId}/${action}`,
         {
@@ -192,7 +218,10 @@ function DonorDashboard() {
           },
           body: JSON.stringify(
             action === "accept"
-              ? { current_location: currentLocation.trim() }
+              ? {
+                  current_location: currentLocation.trim(),
+                  selected_time_slot: selectedTimeSlot,
+                }
               : {}
           ),
         }
@@ -214,6 +243,7 @@ function DonorDashboard() {
 
       setSelectedRequest(null);
       setCurrentLocation("");
+      setSelectedTimeSlot("");
 
       await loadNotifications();
     } catch (err) {
@@ -407,10 +437,11 @@ function DonorDashboard() {
                   if (item.id === "notifications") loadNotifications();
                   if (item.id === "transportation") loadTransportation();
                 }}
-                className={`flex items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${activePage === item.id
+                className={`flex items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
+                  activePage === item.id
                     ? "bg-[#D71920] text-white shadow-md shadow-red-900/10"
                     : "text-slate-600 hover:bg-slate-50 hover:text-[#142D4E]"
-                  }`}
+                }`}
               >
                 <span className="text-lg">{item.icon}</span>
                 <span>{item.label}</span>
@@ -572,12 +603,13 @@ function DonorDashboard() {
                     </span>
                   </div>
                   <h4
-                    className={`mt-4 text-2xl font-bold ${donor?.is_eligible === true
+                    className={`mt-4 text-2xl font-bold ${
+                      donor?.is_eligible === true
                         ? "text-emerald-600"
                         : donor?.is_eligible === false
                           ? "text-red-600"
                           : "text-[#987684]"
-                      }`}
+                    }`}
                   >
                     {donor?.is_eligible === true
                       ? "Eligible"
@@ -880,7 +912,6 @@ function DonorDashboard() {
                       key={item.response_id}
                       className="rounded-2xl border border-[#F0DDE4] bg-white p-5 shadow-sm"
                     >
-                      {/* CARD HEADER */}
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <h3 className="text-lg font-bold text-[#27364B]">
@@ -902,7 +933,6 @@ function DonorDashboard() {
                         </span>
                       </div>
 
-                      {/* HOSPITAL */}
                       <div className="mt-5 rounded-xl bg-[#FFF5F7] p-4">
                         <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
                           Hospital / Medical Center
@@ -937,85 +967,122 @@ function DonorDashboard() {
                           <p className="text-xs text-gray-500">Required Date</p>
                           <p className="mt-1 text-sm font-bold text-[#27364B]">
                             {item.required_date
-                              ? new Date(item.required_date).toLocaleDateString()
+                              ? new Date(
+                                  item.required_date
+                                ).toLocaleDateString()
                               : "Not specified"}
                           </p>
                         </div>
                       </div>
 
-                      {/* ACCEPTANCE LOCATION */}
-                      {selectedRequest === item.response_id ? (
-                        <div className="mt-5 space-y-3 rounded-xl border border-[#F0DDE4] bg-[#FFF9FA] p-4">
-                          <label className="block text-sm font-semibold text-gray-700">
-                            Enter your current location
-                          </label>
+                      {/* ACCEPTANCE LOCATION AND TIME SLOT */}
+                      <div className="mt-6 border-t border-[#F0DDE4] pt-5">
+                        {selectedRequest === item.response_id ? (
+                          <div className="space-y-3">
+                            {Array.isArray(item.time_slots) &&
+                              item.time_slots.length > 0 && (
+                                <label className="block text-sm font-semibold text-[#795563]">
+                                  Choose a donation time
 
-                          <input
-                            type="text"
-                            value={currentLocation}
-                            onChange={(e) =>
-                              setCurrentLocation(e.target.value)
-                            }
-                            placeholder="Enter your pickup location"
-                            className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-[#A83F60]"
-                          />
+                                  <select
+                                    value={selectedTimeSlot}
+                                    onChange={(e) =>
+                                      setSelectedTimeSlot(e.target.value)
+                                    }
+                                    className={inputClass}
+                                  >
+                                    <option value="">
+                                      Select an available time
+                                    </option>
 
-                          <p className="text-xs text-gray-500">
-                            Provide your current location so the blood bank
-                            staff can coordinate your transportation.
-                          </p>
+                                    {item.time_slots.map((slot, index) => (
+                                      <option
+                                        key={`${slot}-${index}`}
+                                        value={slot}
+                                      >
+                                        {slot}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
 
+                            <label className="block text-sm font-semibold text-[#795563]">
+                              Your Current Location
+
+                              <input
+                                type="text"
+                                value={currentLocation}
+                                onChange={(e) =>
+                                  setCurrentLocation(e.target.value)
+                                }
+                                placeholder="Enter your pickup location"
+                                className={inputClass}
+                              />
+                            </label>
+
+                            <p className="text-xs text-[#987684]">
+                              Provide your current location so the blood bank
+                              staff can coordinate your transportation.
+                            </p>
+
+                            <div className="flex flex-wrap gap-3">
+                              <button
+                                onClick={() =>
+                                  respondToRequest("accept", item.response_id)
+                                }
+                                disabled={
+                                  responding ||
+                                  (item.time_slots?.length > 0 &&
+                                    !selectedTimeSlot)
+                                }
+                                className="rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F] disabled:opacity-50"
+                              >
+                                {responding
+                                  ? "Submitting..."
+                                  : "Confirm Acceptance"}
+                              </button>
+
+                              <button
+                                onClick={() => {
+                                  setSelectedRequest(null);
+                                  setCurrentLocation("");
+                                  setSelectedTimeSlot("");
+                                  setError("");
+                                }}
+                                disabled={responding}
+                                className="rounded-xl border border-[#EBD5DD] px-5 py-3 text-sm font-semibold text-[#795563] hover:bg-[#FFF4F7] disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
                           <div className="flex flex-wrap gap-3">
                             <button
-                              onClick={() =>
-                                respondToRequest("accept", item.response_id)
-                              }
-                              disabled={responding}
-                              className="rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F] disabled:opacity-50"
+                              onClick={() => {
+                                setSelectedRequest(item.response_id);
+                                setCurrentLocation("");
+                                setSelectedTimeSlot("");
+                                setError("");
+                              }}
+                              className="flex-1 rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F]"
                             >
-                              {responding
-                                ? "Processing..."
-                                : "Confirm Acceptance"}
+                              Accept Request
                             </button>
 
                             <button
-                              onClick={() => {
-                                setSelectedRequest(null);
-                                setCurrentLocation("");
-                                setError("");
-                              }}
+                              onClick={() =>
+                                respondToRequest("decline", item.response_id)
+                              }
                               disabled={responding}
-                              className="rounded-xl border border-gray-300 px-5 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-100"
+                              className="flex-1 rounded-xl border border-[#EBD5DD] px-5 py-3 text-sm font-semibold text-[#795563] hover:bg-[#FFF4F7] disabled:opacity-50"
                             >
-                              Cancel
+                              {responding ? "Submitting..." : "Decline"}
                             </button>
                           </div>
-                        </div>
-                      ) : (
-                        /* ACCEPT / DECLINE */
-                        <div className="mt-5 flex flex-wrap gap-3">
-                          <button
-                            onClick={() => {
-                              setSelectedRequest(item.response_id);
-                              setCurrentLocation("");
-                              setError("");
-                            }}
-                            className="flex-1 rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F]"
-                          >
-                            Accept Request
-                          </button>
-
-                          <button
-                            onClick={() =>
-                              respondToRequest("decline", item.response_id)
-                            }
-                            disabled={responding}
-                            className="flex-1 rounded-xl border border-gray-300 px-5 py-3 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50"
-                          >
-                            Decline
-                          </button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </article>
                   );
                 })}
@@ -1099,13 +1166,31 @@ function DonorDashboard() {
                       </div>
 
                       <span
-                        className={`rounded-full px-3 py-1.5 text-xs font-bold ${statusClasses[status] ||
+                        className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                          statusClasses[status] ||
                           "bg-slate-100 text-slate-700"
-                          }`}
+                        }`}
                       >
                         {formatRideStatus(status)}
                       </span>
                     </div>
+
+                    {/* COMPLETED RIDE MESSAGE */}
+                    {status === "completed" && (
+                      <div
+                        className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <p className="text-sm font-semibold text-emerald-800">
+                          Your inDrive ride is marked complete.
+                        </p>
+                        <p className="mt-1 text-sm text-emerald-700">
+                          The blood bank has updated your transportation
+                          status. Thank you for helping.
+                        </p>
+                      </div>
+                    )}
 
                     {/* RIDE LINK */}
                     {record.ride_link ? (
@@ -1289,12 +1374,13 @@ function DonorDashboard() {
                     Eligibility Status
                   </p>
                   <p
-                    className={`mt-3 text-2xl font-bold ${donor?.is_eligible === true
+                    className={`mt-3 text-2xl font-bold ${
+                      donor?.is_eligible === true
                         ? "text-emerald-600"
                         : donor?.is_eligible === false
                           ? "text-red-600"
                           : "text-[#987684]"
-                      }`}
+                    }`}
                   >
                     {donor?.is_eligible === true
                       ? "Eligible"
@@ -1347,6 +1433,88 @@ function DonorDashboard() {
                 </p>
               </div>
             </div>
+
+            {donations.length > 0 && (
+              <div
+                className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-gradient-to-r from-rose-50 to-white p-5"
+                role="status"
+              >
+                <div className="flex items-center gap-4">
+                  <span
+                    className="flex h-12 w-12 items-center justify-center rounded-full bg-[#A83F60] text-2xl text-white"
+                    aria-hidden="true"
+                  >
+                    ♥
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#A83F60]">
+                      BloodLink appreciation
+                    </p>
+                    <p className="mt-1 font-bold text-[#713247]">
+                      Thank you for your voluntary donation.
+                    </p>
+                    <p className="mt-1 text-sm text-[#987684]">
+                      Your donor record has {donations.length}{" "}
+                      {donations.length === 1 ? "donation" : "donations"}{" "}
+                      recorded. We appreciate your contribution.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCertificate(true)}
+                  className="rounded-xl border border-[#A83F60] px-4 py-2.5 text-sm font-semibold text-[#A83F60] hover:bg-[#FFF4F7]"
+                >
+                  View Appreciation Certificate
+                </button>
+              </div>
+            )}
+
+            {showCertificate && donations.length > 0 && (
+              <div className="donor-appreciation-certificate mt-6 rounded-3xl border-4 border-double border-[#A83F60] bg-white p-8 text-center shadow-sm sm:p-12">
+                <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#A83F60]">
+                  BloodLink
+                </p>
+                <h4 className="mt-8 text-3xl font-extrabold text-[#102b4c] sm:text-4xl">
+                  Certificate of Appreciation
+                </h4>
+                <p className="mt-7 text-sm text-slate-500">
+                  Presented with gratitude to
+                </p>
+                <p className="mt-2 text-2xl font-bold text-[#A83F60]">
+                  {donor?.full_name || "Blood donor"}
+                </p>
+                <p className="mx-auto mt-5 max-w-xl leading-7 text-[#294361]">
+                  In recognition of your voluntary contribution to the
+                  community. Your generosity helps support patients in need.
+                </p>
+                <p className="mt-5 text-sm text-slate-500">
+                  {donations.length}{" "}
+                  {donations.length === 1 ? "donation" : "donations"} recorded
+                  in BloodLink
+                </p>
+                <p className="mt-2 text-xs text-slate-500">
+                  This certificate is a token of appreciation and has no
+                  monetary value.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="print:hidden mt-8 rounded-xl bg-[#A83F60] px-5 py-3 text-sm font-semibold text-white hover:bg-[#87324F]"
+                >
+                  Print / Save as PDF
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCertificate(false)}
+                  className="print:hidden ml-3 mt-8 rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+              </div>
+            )}
 
             <div className="relative mt-7">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg text-[#A18490]">
@@ -1432,13 +1600,15 @@ createRoot(document.getElementById("root")).render(
           <Route path="/login/donor" element={<Login audience="donor" />} />
           <Route path="/login/staff" element={<Login audience="staff" />} />
           <Route path="/register" element={<RegisterDonor />} />
-          <Route path="/donor-request" element={<DonorRequest />} />
+          {/* <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} /> */}
 
           {/* Admin and Staff Routes */}
           <Route element={<ProtectedRoute roles={["admin", "staff"]} />}>
             <Route element={<Layout />}>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/requests" element={<App />} />
+              <Route path="/donors" element={<Donors />} />
               <Route path="/inventory" element={<Inventory />} />
               <Route path="/transportation" element={<Transportation />} />
               <Route path="/reports" element={<Reports />} />
@@ -1447,6 +1617,7 @@ createRoot(document.getElementById("root")).render(
 
           {/* Donor Route */}
           <Route element={<ProtectedRoute roles={["donor"]} />}>
+            <Route path="/donor-request" element={<DonorRequest />} />
             <Route
               path="/donor/dashboard"
               element={<DonorDashboard />}
