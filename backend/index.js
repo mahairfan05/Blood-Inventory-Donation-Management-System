@@ -9,6 +9,15 @@ const { requireAuth, requireRole } = require("./middleware/auth");
 const { validateDonorRequest } = require("./donorRequestValidation");
 
 const app = express();
+
+app.get("/", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "BloodLink Backend is running!",
+    port: 5000
+  });
+});
+
 const PORT = process.env.PORT || 5000;
 
 // Validate UUID
@@ -41,6 +50,20 @@ app.post("/api/auth/verify-role", requireAuth, (req, res) => {
   return res.json({ role: req.user.role });
 });
 
+// MOBILE APP - DONOR ONLY AUTHENTICATION
+app.post("/api/mobile/auth/verify-donor", requireAuth, (req, res) => {
+  if (req.user.role !== "donor") {
+    return res.status(403).json({
+      error: "This mobile application is exclusively for registered donors."
+    });
+  }
+
+  return res.json({
+    success: true,
+    role: "donor"
+  });
+});
+
 // PUBLIC DONOR APPLICATION (does not create an Auth user or donor profile)
 // DONOR APPLICATION - VERIFIED DONOR ACCOUNT REQUIRED
 app.post(
@@ -65,7 +88,7 @@ app.post(
         });
       }
 
-            // The form has no email field: validate using the verified account email.
+      // The form has no email field: validate using the verified account email.
       const { errors, data: application } =
         validateDonorRequest({ ...req.body, email: authData.user.email });
 
@@ -321,41 +344,10 @@ app.patch("/api/donor-requests/:id/decision", requireAuth, requireRole("admin"),
 // HOME
 // ===============================
 
-app.get("/", (req, res) => {
-  res.json({
-    message: "Blood Donation Management System API is running!"
-  });
-});
-
-// ===============================
-// TEST DATABASE
-// ===============================
-
-app.get("/api/test-db", requireAuth, requireRole("admin", "staff"), async (req, res) => {
-  const { data, error } = await supabase
-    .from("blood_groups")
-    .select("*")
-    .limit(1);
-
-  if (error) {
-    console.error("Supabase test failed:", error.message);
-    return res.status(500).json({ error: error.message });
-  }
-
-  res.json({
-    message: "Supabase connected successfully!",
-    data
-  });
-});
-
-// ===============================
-// DONOR PERSONAL PORTAL
-// ===============================
 
 // GET: Fetch logged-in donor's own profile and donation history
-app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
+app.get("/api/donors/me", requireAuth, requireRole("donor"), async (req, res) => {
   try {
-    // Covers donors approved before this fix, or if record creation failed earlier.
     try {
       await ensureDonorRecord(req.user.id);
     } catch (setupError) {
@@ -369,6 +361,8 @@ app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
         full_name,
         phone,
         city,
+        permanent_address,
+        occupation,
         date_of_birth,
         blood_group_id,
         is_eligible,
@@ -404,30 +398,53 @@ app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
   }
 });
 
-// PUT: Update logged-in donor's own contact details
-app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
+
+// PUT: Update logged-in donor's own profile details
+app.put("/api/donors/me", requireAuth, requireRole("donor"), async (req, res) => {
   try {
     const {
       full_name,
       phone,
       city,
+      permanent_address,
+      occupation,
       date_of_birth
     } = req.body;
 
     const updates = {};
 
+    // Full Name
     if (full_name !== undefined) {
       if (typeof full_name !== "string" || !full_name.trim()) {
         return res.status(400).json({
           error: "Name cannot be empty."
         });
       }
+
       updates.full_name = full_name.trim();
     }
 
-    if (phone !== undefined) updates.phone = phone || null;
-    if (city !== undefined) updates.city = city || null;
+    // Optional editable fields
+    const optionalFields = [
+      "phone",
+      "city",
+      "permanent_address",
+      "occupation"
+    ];
 
+    for (const field of optionalFields) {
+      if (req.body[field] !== undefined) {
+        if (typeof req.body[field] !== "string") {
+          return res.status(400).json({
+            error: `${field} must be a text value.`
+          });
+        }
+
+        updates[field] = req.body[field].trim() || null;
+      }
+    }
+
+    // Date of birth
     if (date_of_birth !== undefined) {
       updates.date_of_birth = date_of_birth || null;
     }
@@ -438,6 +455,7 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
       });
     }
 
+    // Update donor's own record only
     const { data, error } = await supabase
       .from("donors")
       .update(updates)
@@ -447,6 +465,8 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
         full_name,
         phone,
         city,
+        permanent_address,
+        occupation,
         date_of_birth,
         blood_group_id,
         is_eligible,
@@ -457,9 +477,28 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
 
     if (error) throw error;
 
+    // Keep the name in the profiles table synchronized
+    if (updates.full_name !== undefined) {
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .update({ full_name: updates.full_name })
+        .eq("id", req.user.id);
+
+      if (profileError) {
+        console.error("Profile name synchronization error:", profileError.message);
+
+        return res.status(500).json({
+          error: "Donor details were updated, but the account name could not be synchronized. Please try again."
+        });
+      }
+    }
+
     res.json({
       message: "Your profile was updated successfully.",
-      donor: data
+      donor: {
+        ...data,
+        blood_group: data.blood_groups?.name || "Unknown"
+      }
     });
 
   } catch (error) {
@@ -467,6 +506,7 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+
 
 // ===============================
 // DONOR MANAGEMENT (STAFF/ADMIN)
@@ -751,6 +791,7 @@ app.put("/api/donors/:id", requireRole("admin", "staff"), async (req, res) => {
 // GET: Fetch notifications for the logged-in donor
 app.get(
   "/api/donors/me/notifications",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -847,6 +888,7 @@ app.get(
 // POST: Accept a donor request and create transportation record
 app.post(
   "/api/donors/me/notifications/:responseId/accept",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1002,6 +1044,7 @@ app.post(
 // POST: Decline a donor request
 app.post(
   "/api/donors/me/notifications/:responseId/decline",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1065,6 +1108,7 @@ app.post(
 // GET: Fetch logged-in donor's transportation records
 app.get(
   "/api/donors/me/transportation",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1128,6 +1172,7 @@ app.get(
 // PATCH: Donor updates their own journey status
 app.patch(
   "/api/donors/me/transportation/:id/status",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1242,8 +1287,9 @@ app.patch(
 
 // GET: Admin/staff fetch all transportation records
 app.get(
-  "/api/transportation",
-  requireRole("admin", "staff"),
+  "/api/donors/me/transportation",
+  requireAuth,
+  requireRole("donor"),
   async (req, res) => {
     try {
       const { data, error } = await supabase
@@ -1296,6 +1342,60 @@ app.get(
     }
   }
 );
+
+
+// GET: Admin/staff fetch all transportation records
+app.get("/api/transportation", async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("transportation")
+      .select(`
+        id,
+        response_id,
+        provider,
+        ride_link,
+        pickup_location,
+        destination_address,
+        driver_name,
+        driver_phone,
+        vehicle_details,
+        ride_reference,
+        estimated_arrival,
+        status,
+        admin_notes,
+        created_at,
+        updated_at,
+        donor_request_responses (
+          id,
+          request_id,
+          response_status,
+          donors (
+            id,
+            full_name,
+            phone,
+            city
+          ),
+          blood_requests (
+            id,
+            patient_name,
+            hospitals (
+              name,
+              city
+            )
+          )
+        )
+      `)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    res.json(data || []);
+  } catch (error) {
+    console.error("Admin transportation fetch error:", error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 
 // PATCH: Admin/staff update ride details and status
 app.patch(
