@@ -9,6 +9,15 @@ const { requireAuth, requireRole } = require("./middleware/auth");
 const { validateDonorRequest } = require("./donorRequestValidation");
 
 const app = express();
+
+app.get("/", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "BloodLink Backend is running!",
+    port: 5000
+  });
+});
+
 const PORT = process.env.PORT || 5000;
 
 // Validate UUID
@@ -41,6 +50,20 @@ app.post("/api/auth/verify-role", requireAuth, (req, res) => {
   return res.json({ role: req.user.role });
 });
 
+// MOBILE APP - DONOR ONLY AUTHENTICATION
+app.post("/api/mobile/auth/verify-donor", requireAuth, (req, res) => {
+  if (req.user.role !== "donor") {
+    return res.status(403).json({
+      error: "This mobile application is exclusively for registered donors."
+    });
+  }
+
+  return res.json({
+    success: true,
+    role: "donor"
+  });
+});
+
 // PUBLIC DONOR APPLICATION (does not create an Auth user or donor profile)
 // DONOR APPLICATION - VERIFIED DONOR ACCOUNT REQUIRED
 app.post(
@@ -65,7 +88,7 @@ app.post(
         });
       }
 
-            // The form has no email field: validate using the verified account email.
+      // The form has no email field: validate using the verified account email.
       const { errors, data: application } =
         validateDonorRequest({ ...req.body, email: authData.user.email });
 
@@ -317,46 +340,14 @@ app.patch("/api/donor-requests/:id/decision", requireAuth, requireRole("admin"),
 // ===============================
 
 
-
 // ===============================
 // HOME
 // ===============================
 
-app.get("/", (req, res) => {
-  res.json({
-    message: "Blood Donation Management System API is running!"
-  });
-});
-
-// ===============================
-// TEST DATABASE
-// ===============================
-
-app.get("/api/test-db", requireAuth, requireRole("admin", "staff"), async (req, res) => {
-  const { data, error } = await supabase
-    .from("blood_groups")
-    .select("*")
-    .limit(1);
-
-  if (error) {
-    console.error("Supabase test failed:", error.message);
-    return res.status(500).json({ error: error.message });
-  }
-
-  res.json({
-    message: "Supabase connected successfully!",
-    data
-  });
-});
-
-// ===============================
-// DONOR PERSONAL PORTAL
-// ===============================
 
 // GET: Fetch logged-in donor's own profile and donation history
-app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
+app.get("/api/donors/me", requireAuth, requireRole("donor"), async (req, res) => {
   try {
-    // Covers donors approved before this fix, or if record creation failed earlier.
     try {
       await ensureDonorRecord(req.user.id);
     } catch (setupError) {
@@ -370,6 +361,8 @@ app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
         full_name,
         phone,
         city,
+        permanent_address,
+        occupation,
         date_of_birth,
         blood_group_id,
         is_eligible,
@@ -405,30 +398,53 @@ app.get("/api/donors/me", requireRole("donor"), async (req, res) => {
   }
 });
 
-// PUT: Update logged-in donor's own contact details
-app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
+
+// PUT: Update logged-in donor's own profile details
+app.put("/api/donors/me", requireAuth, requireRole("donor"), async (req, res) => {
   try {
     const {
       full_name,
       phone,
       city,
+      permanent_address,
+      occupation,
       date_of_birth
     } = req.body;
 
     const updates = {};
 
+    // Full Name
     if (full_name !== undefined) {
       if (typeof full_name !== "string" || !full_name.trim()) {
         return res.status(400).json({
           error: "Name cannot be empty."
         });
       }
+
       updates.full_name = full_name.trim();
     }
 
-    if (phone !== undefined) updates.phone = phone || null;
-    if (city !== undefined) updates.city = city || null;
+    // Optional editable fields
+    const optionalFields = [
+      "phone",
+      "city",
+      "permanent_address",
+      "occupation"
+    ];
 
+    for (const field of optionalFields) {
+      if (req.body[field] !== undefined) {
+        if (typeof req.body[field] !== "string") {
+          return res.status(400).json({
+            error: `${field} must be a text value.`
+          });
+        }
+
+        updates[field] = req.body[field].trim() || null;
+      }
+    }
+
+    // Date of birth
     if (date_of_birth !== undefined) {
       updates.date_of_birth = date_of_birth || null;
     }
@@ -439,6 +455,7 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
       });
     }
 
+    // Update donor's own record only
     const { data, error } = await supabase
       .from("donors")
       .update(updates)
@@ -448,6 +465,8 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
         full_name,
         phone,
         city,
+        permanent_address,
+        occupation,
         date_of_birth,
         blood_group_id,
         is_eligible,
@@ -458,9 +477,28 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
 
     if (error) throw error;
 
+    // Keep the name in the profiles table synchronized
+    if (updates.full_name !== undefined) {
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .update({ full_name: updates.full_name })
+        .eq("id", req.user.id);
+
+      if (profileError) {
+        console.error("Profile name synchronization error:", profileError.message);
+
+        return res.status(500).json({
+          error: "Donor details were updated, but the account name could not be synchronized. Please try again."
+        });
+      }
+    }
+
     res.json({
       message: "Your profile was updated successfully.",
-      donor: data
+      donor: {
+        ...data,
+        blood_group: data.blood_groups?.name || "Unknown"
+      }
     });
 
   } catch (error) {
@@ -468,6 +506,7 @@ app.put("/api/donors/me", requireRole("donor"), async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+
 
 // ===============================
 // DONOR MANAGEMENT (STAFF/ADMIN)
@@ -752,6 +791,7 @@ app.put("/api/donors/:id", requireRole("admin", "staff"), async (req, res) => {
 // GET: Fetch notifications for the logged-in donor
 app.get(
   "/api/donors/me/notifications",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -848,6 +888,7 @@ app.get(
 // POST: Accept a donor request and create transportation record
 app.post(
   "/api/donors/me/notifications/:responseId/accept",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1003,6 +1044,7 @@ app.post(
 // POST: Decline a donor request
 app.post(
   "/api/donors/me/notifications/:responseId/decline",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1066,6 +1108,7 @@ app.post(
 // GET: Fetch logged-in donor's transportation records
 app.get(
   "/api/donors/me/transportation",
+  requireAuth,
   requireRole("donor"),
   async (req, res) => {
     try {
@@ -1125,14 +1168,128 @@ app.get(
   }
 );
 
+
+// PATCH: Donor updates their own journey status
+app.patch(
+  "/api/donors/me/transportation/:id/status",
+  requireAuth,
+  requireRole("donor"),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { status } = req.body;
+
+      if (!isValidUUID(id)) {
+        return res.status(400).json({
+          error: "Invalid transportation ID."
+        });
+      }
+
+      if (!["on_the_way", "completed"].includes(status)) {
+        return res.status(400).json({
+          error: "Invalid journey status."
+        });
+      }
+
+      // Find the logged-in donor
+      const { data: donor, error: donorError } = await supabase
+        .from("donors")
+        .select("id")
+        .eq("profile_id", req.user.id)
+        .single();
+
+      if (donorError || !donor) {
+        return res.status(404).json({
+          error: "Donor record not found."
+        });
+      }
+
+      // Find the transportation record
+      const { data: ride, error: rideError } = await supabase
+        .from("transportation")
+        .select("id, response_id, status, ride_link")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (rideError) throw rideError;
+
+      if (!ride) {
+        return res.status(404).json({
+          error: "Transportation record not found."
+        });
+      }
+
+      // Verify that this ride belongs to the logged-in donor
+      const { data: response, error: responseError } = await supabase
+        .from("donor_request_responses")
+        .select("id")
+        .eq("id", ride.response_id)
+        .eq("donor_id", donor.id)
+        .maybeSingle();
+
+      if (responseError) throw responseError;
+
+      if (!response) {
+        return res.status(403).json({
+          error: "You are not authorized to update this ride."
+        });
+      }
+
+      // Allow only the next step in the journey
+      const allowedTransition =
+        (ride.status === "arranged" && status === "on_the_way") ||
+        (ride.status === "on_the_way" && status === "completed");
+
+      if (!allowedTransition) {
+        return res.status(400).json({
+          error: "This journey status update is not allowed."
+        });
+      }
+
+      if (status === "on_the_way" && !ride.ride_link) {
+        return res.status(400).json({
+          error: "Your ride link has not been added yet."
+        });
+      }
+
+      const { data: updatedRide, error: updateError } = await supabase
+        .from("transportation")
+        .update({
+          status,
+          updated_at: new Date().toISOString()
+        })
+        .eq("id", id)
+        .eq("status", ride.status)
+        .select()
+        .maybeSingle();
+
+      if (updateError) throw updateError;
+
+      if (!updatedRide) {
+        return res.status(409).json({
+          error: "The ride status has changed. Please refresh and try again."
+        });
+      }
+
+      res.json(updatedRide);
+
+    } catch (error) {
+      console.error("Donor journey status update error:", error.message);
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+
 // ===============================
 // TRANSPORTATION MANAGEMENT
 // ===============================
 
 // GET: Admin/staff fetch all transportation records
 app.get(
-  "/api/transportation",
-  requireRole("admin", "staff"),
+  "/api/donors/me/transportation",
+  requireAuth,
+  requireRole("donor"),
   async (req, res) => {
     try {
       const { data, error } = await supabase
@@ -1185,6 +1342,60 @@ app.get(
     }
   }
 );
+
+
+// GET: Admin/staff fetch all transportation records
+app.get("/api/transportation", async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("transportation")
+      .select(`
+        id,
+        response_id,
+        provider,
+        ride_link,
+        pickup_location,
+        destination_address,
+        driver_name,
+        driver_phone,
+        vehicle_details,
+        ride_reference,
+        estimated_arrival,
+        status,
+        admin_notes,
+        created_at,
+        updated_at,
+        donor_request_responses (
+          id,
+          request_id,
+          response_status,
+          donors (
+            id,
+            full_name,
+            phone,
+            city
+          ),
+          blood_requests (
+            id,
+            patient_name,
+            hospitals (
+              name,
+              city
+            )
+          )
+        )
+      `)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    res.json(data || []);
+  } catch (error) {
+    console.error("Admin transportation fetch error:", error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 
 // PATCH: Admin/staff update ride details and status
 app.patch(
@@ -1397,12 +1608,13 @@ app.get("/api/blood-requests", async (req, res) => {
   }
 });
 
-// POST: Create blood request (existing handler)
+// POST: Create blood request
 app.post("/api/blood-requests", async (req, res) => {
   try {
     const {
       patient_name,
       hospital_name,
+      hospital_city,
       blood_group_name,
       units_required,
       urgency,
@@ -1413,8 +1625,8 @@ app.post("/api/blood-requests", async (req, res) => {
     } = req.body;
 
     if (
-      !patient_name ||
-      !hospital_name ||
+      !patient_name?.trim() ||
+      !hospital_name?.trim() ||
       !blood_group_name ||
       !required_date ||
       !Number.isInteger(Number(units_required)) ||
@@ -1436,28 +1648,66 @@ app.post("/api/blood-requests", async (req, res) => {
     }
 
     const cleanHospitalName = hospital_name.trim();
+    const cleanHospitalCity =
+      typeof hospital_city === "string"
+        ? hospital_city.trim()
+        : "";
 
+    // Find existing hospital
     let { data: hospital, error: hospitalError } = await supabase
       .from("hospitals")
-      .select("id")
+      .select("id, name, city")
       .ilike("name", cleanHospitalName)
       .limit(1)
       .maybeSingle();
 
     if (hospitalError) throw hospitalError;
 
+    // Create hospital if it does not exist
     if (!hospital) {
+      if (!cleanHospitalCity) {
+        return res.status(400).json({
+          error: "Please provide the hospital city."
+        });
+      }
+
       const { data: newHospital, error: newHospitalError } =
         await supabase
           .from("hospitals")
-          .insert({ name: cleanHospitalName })
-          .select("id")
+          .insert({
+            name: cleanHospitalName,
+            city: cleanHospitalCity
+          })
+          .select("id, name, city")
           .single();
 
       if (newHospitalError) throw newHospitalError;
+
       hospital = newHospital;
+    } else {
+      // Fill the city if this hospital does not have one yet
+      if (!hospital.city) {
+        if (!cleanHospitalCity) {
+          return res.status(400).json({
+            error: "Please provide the city for this hospital."
+          });
+        }
+
+        const { data: updatedHospital, error: updateHospitalError } =
+          await supabase
+            .from("hospitals")
+            .update({ city: cleanHospitalCity })
+            .eq("id", hospital.id)
+            .select("id, name, city")
+            .single();
+
+        if (updateHospitalError) throw updateHospitalError;
+
+        hospital = updatedHospital;
+      }
     }
 
+    // Find blood group
     const { data: bloodGroup, error: bloodGroupError } =
       await supabase
         .from("blood_groups")
@@ -1483,10 +1733,11 @@ app.post("/api/blood-requests", async (req, res) => {
       });
     }
 
+    // Create blood request
     const { data, error } = await supabase
       .from("blood_requests")
       .insert({
-        patient_name,
+        patient_name: patient_name.trim(),
         hospital_id: hospital.id,
         blood_group_id: bloodGroup.id,
         units_required: Number(units_required),
@@ -1501,14 +1752,19 @@ app.post("/api/blood-requests", async (req, res) => {
         urgency,
         required_date,
         status,
-        hospitals ( name ),
+        hospitals ( name, city ),
         blood_groups ( name )
       `)
       .single();
 
     if (error) throw error;
 
-    if (diagnosis?.trim() || case_description?.trim() || (time_slots || []).length > 0) {
+    // Save additional request details
+    if (
+      diagnosis?.trim() ||
+      case_description?.trim() ||
+      (time_slots || []).length > 0
+    ) {
       const { error: detailsError } = await supabase
         .from("blood_request_details")
         .insert({
@@ -1527,11 +1783,11 @@ app.post("/api/blood-requests", async (req, res) => {
         throw detailsError;
       }
     }
-
     res.status(201).json({
       id: data.id,
       patient: data.patient_name,
       hospital: data.hospitals?.name || "Unknown Hospital",
+      hospitalCity: data.hospitals?.city || "",
       bloodGroup: data.blood_groups?.name || "Unknown",
       units: data.units_required,
       urgency:
@@ -1547,136 +1803,13 @@ app.post("/api/blood-requests", async (req, res) => {
 
   } catch (error) {
     console.error("Failed to create blood request:", error.message);
-    res.status(500).json({ error: error.message });
-  }
-});
 
-// Existing second POST handler retained
-app.post("/api/blood-requests", async (req, res) => {
-  try {
-    const {
-      patient_name,
-      hospital_name,
-      blood_group_name,
-      units_required,
-      urgency,
-      required_date
-    } = req.body;
-
-    if (
-      !patient_name ||
-      !hospital_name ||
-      !blood_group_name ||
-      !required_date ||
-      !Number.isInteger(Number(units_required)) ||
-      Number(units_required) < 1
-    ) {
-      return res.status(400).json({
-        error: "Please provide valid request details."
-      });
-    }
-
-    const cleanHospitalName = hospital_name.trim();
-
-    let { data: hospital } = await supabase
-      .from("hospitals")
-      .select("id")
-      .ilike("name", cleanHospitalName)
-      .limit(1)
-      .maybeSingle();
-
-    if (!hospital) {
-      const { data: newHospital, error: newHospitalError } =
-        await supabase
-          .from("hospitals")
-          .insert({ name: cleanHospitalName })
-          .select("id")
-          .single();
-
-      if (newHospitalError || !newHospital) {
-        return res.status(400).json({
-          error:
-            "Could not add the hospital: " +
-            (newHospitalError?.message || "unknown error")
-        });
-      }
-
-      hospital = newHospital;
-    }
-
-    const { data: bloodGroup, error: bloodGroupError } =
-      await supabase
-        .from("blood_groups")
-        .select("id")
-        .eq("name", blood_group_name)
-        .single();
-
-    if (bloodGroupError || !bloodGroup) {
-      return res.status(400).json({
-        error: "Blood group not found in the database."
-      });
-    }
-
-    const urgencyValue = {
-      Normal: "normal",
-      Urgent: "urgent",
-      Emergency: "critical"
-    }[urgency];
-
-    if (!urgencyValue) {
-      return res.status(400).json({
-        error: "Invalid urgency value."
-      });
-    }
-
-    const { data, error } = await supabase
-      .from("blood_requests")
-      .insert({
-        patient_name,
-        hospital_id: hospital.id,
-        blood_group_id: bloodGroup.id,
-        units_required: Number(units_required),
-        urgency: urgencyValue,
-        required_date,
-        status: "pending"
-      })
-      .select(`
-        id,
-        patient_name,
-        units_required,
-        urgency,
-        required_date,
-        status,
-        hospitals ( name ),
-        blood_groups ( name )
-      `)
-      .single();
-
-    if (error) throw error;
-
-    res.status(201).json({
-      id: data.id,
-      patient: data.patient_name,
-      hospital: data.hospitals?.name || "Unknown Hospital",
-      bloodGroup: data.blood_groups?.name || "Unknown",
-      units: data.units_required,
-      urgency:
-        data.urgency === "critical"
-          ? "Emergency"
-          : data.urgency.charAt(0).toUpperCase() +
-          data.urgency.slice(1),
-      requiredDate: data.required_date || "",
-      status:
-        data.status.charAt(0).toUpperCase() +
-        data.status.slice(1)
+    res.status(500).json({
+      error: error.message
     });
-
-  } catch (error) {
-    console.error("Failed to create blood request:", error.message);
-    res.status(500).json({ error: error.message });
   }
 });
-
+// PATCH: Approve or issue blood request
 // PATCH: Approve or issue blood request
 app.patch(
   "/api/blood-requests/:id",
@@ -1691,26 +1824,76 @@ app.patch(
         });
       }
 
+      // =====================================
+      // APPROVE REQUEST AND NOTIFY DONORS
+      // =====================================
+
       if (req.body.status === "Approved") {
-        const { data: request, error: requestError } = await supabase
-          .from("blood_requests")
-          .update({ status: "approved" })
-          .eq("id", requestId)
-          .select("id, status, blood_group_id")
-          .single();
+
+        // First retrieve the request and hospital city
+        const { data: existingRequest, error: fetchError } =
+          await supabase
+            .from("blood_requests")
+            .select(`
+              id,
+              status,
+              blood_group_id,
+              hospital_id,
+              hospitals (
+                name,
+                city
+              )
+            `)
+            .eq("id", requestId)
+            .single();
+
+        if (fetchError) throw fetchError;
+
+        const hospitalCity =
+          existingRequest.hospitals?.city?.trim();
+
+        if (!hospitalCity) {
+          return res.status(400).json({
+            error: "This hospital does not have a registered city. Please update its city before approving the request."
+          });
+        }
+
+        // Update request status
+        const { data: request, error: requestError } =
+          await supabase
+            .from("blood_requests")
+            .update({ status: "approved" })
+            .eq("id", requestId)
+            .select("id, status, blood_group_id")
+            .single();
 
         if (requestError) throw requestError;
 
-        const { data: donors, error: donorsError } = await supabase
-          .from("donors")
-          .select("id")
-          .eq("blood_group_id", request.blood_group_id)
-          .eq("is_eligible", true);
+        // Find eligible donors with the same blood group
+        const { data: donors, error: donorsError } =
+          await supabase
+            .from("donors")
+            .select("id, city")
+            .eq("blood_group_id", request.blood_group_id)
+            .eq("is_eligible", true);
 
         if (donorsError) throw donorsError;
 
-        if (donors && donors.length > 0) {
-          const notifications = donors.map((donor) => ({
+        // Match donor city with hospital city
+        const normalizedHospitalCity =
+          hospitalCity.toLowerCase().trim();
+
+        const matchingDonors = (donors || []).filter((donor) => {
+          const donorCity = (donor.city || "")
+            .toLowerCase()
+            .trim();
+
+          return donorCity === normalizedHospitalCity;
+        });
+
+        // Create notifications only for matching donors
+        if (matchingDonors.length > 0) {
+          const notifications = matchingDonors.map((donor) => ({
             request_id: requestId,
             donor_id: donor.id,
             response_status: "pending"
@@ -1729,9 +1912,14 @@ app.patch(
         return res.json({
           id: request.id,
           status: "Approved",
-          notificationsCreated: donors?.length || 0
+          notificationsCreated: matchingDonors.length,
+          hospitalCity
         });
       }
+
+      // =====================================
+      // ISSUE BLOOD
+      // =====================================
 
       if (req.body.status === "Issued") {
         const { data, error } = await supabase.rpc(
@@ -1761,11 +1949,13 @@ app.patch(
 
     } catch (error) {
       console.error("Failed to update request:", error.message);
-      res.status(500).json({ error: error.message });
+
+      res.status(500).json({
+        error: error.message
+      });
     }
   }
 );
-
 // GET: Admin/staff view donor responses for a blood request
 app.patch("/api/donor-responses/:id/crossmatch", requireAuth, requireRole("staff", "admin"), async (req, res) => {
   try {
@@ -1892,6 +2082,34 @@ app.get(
     } catch (error) {
       console.error("Failed to fetch donor responses:", error.message);
       res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+// ===============================
+// HOSPITAL DIRECTORY
+// ===============================
+
+// GET: Fetch hospitals and their cities
+app.get(
+  "/api/hospitals",
+  requireAuth,
+  requireRole("admin", "staff"),
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("hospitals")
+        .select("id, name, city, phone")
+        .order("name", { ascending: true });
+
+      if (error) throw error;
+
+      res.json(data || []);
+    } catch (error) {
+      console.error("Hospital fetch error:", error.message);
+      res.status(500).json({
+        error: "Unable to load hospitals."
+      });
     }
   }
 );
