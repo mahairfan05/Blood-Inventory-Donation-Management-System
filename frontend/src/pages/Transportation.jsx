@@ -179,7 +179,7 @@ export default function Transportation() {
                             >
                                 <div className="mb-5">
                                     <h2 className="text-xl font-bold text-slate-800">
-                                        {donor.full_name || "Unknown Donor"}
+                                        Donor: {donor.full_name || "Unknown Donor"}
                                     </h2>
 
                                     <p className="mt-1 text-sm text-slate-500">

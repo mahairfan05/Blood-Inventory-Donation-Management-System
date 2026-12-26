@@ -10,8 +10,8 @@ The Blood Inventory & Donation Management System is a database-supported applica
 - Frontend: react.js and Tailwind.css<br>
 - Backend: Node.js and Express.js<br>
 - Database: Supabase<br>
-- Location: Manual Ride Booking<br>
-- Notifications: Supabase<br>
+- Location: Google Maps API<br>
+- Notifications: Firebase cloud messaging<br>
 - Authentication: Supabase<br>
 - Deployment: Vercel<br>
 
